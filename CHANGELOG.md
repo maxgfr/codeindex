@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.32.2](https://github.com/maxgfr/codeindex/compare/v2.32.1...v2.32.2) (2026-11-30)
+
+### Bug Fixes
+
+* **grammars:** bump tree-sitter grammars and re-vendor wasm ([ee4f8fc](https://github.com/maxgfr/codeindex/commit/ee4f8fcbe6ce550e4761ef40b78d9d16dbbf7781))
+
 ## [2.32.1](https://github.com/maxgfr/codeindex/compare/v2.32.0...v2.32.1) (2026-11-27)
 
 ### Bug Fixes
