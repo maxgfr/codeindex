@@ -52,6 +52,10 @@ const STRICT = new Set(["js", "go"]);
 // module). JS/TS is left out on purpose: a bare-looking call there may well be
 // a method (a prototype method's `this.f()` is read as bare, see readInScope).
 const SHAPED = new Set(["go", "python"]);
+// PHP states the first half alone: `f()` is a function's, a method always being
+// written `$this->f()` or `C::f()`, while Laravel's `app()` bound to whichever
+// class declares a method `app`.
+const BARE_IS_FREE = new Set([...SHAPED, "php"]);
 
 // Families where a capitalised receiver with no declared type is a TYPE by
 // convention (`Path(p).resolve()`, `Repo.find()`, `new TextEncoder().encode()`):
@@ -674,6 +678,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
     if (only && !f.calls.some((c) => only.has(c.name) || f.importAliases?.some((a) => a.local === c.name))) return undefined;
     const family = familyOf(f.lang);
     const shaped = !recall && SHAPED.has(family);
+    const bareIsFree = !recall && BARE_IS_FREE.has(family);
     const hiddenReach = PRIVATE_REACH[family];
 
     // Own declarations, by the shape of call that can reach them. `any` keeps
@@ -996,7 +1001,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       //    `Context.Copy`, `this.map.get(k)` is not `Store.get`.
       let local: CodeSymbol | undefined;
       if (recall) local = ownAny.get(name);
-      else if (shape === "bare") local = shaped ? ownFree.get(name) : ownAny.get(name);
+      else if (shape === "bare") local = bareIsFree ? ownFree.get(name) : ownAny.get(name);
       else if (shape === "self") {
         local = selfType !== undefined ? memberOf(selfType, name) : undefined;
         // `super.f()` goes on up the bases this file declares, as far as
@@ -1034,7 +1039,9 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       // imported (`sessions.X()` after `from . import sessions`), Go never —
       // every Go qualifier is a known import.
       const pool: Pool = !shaped
-        ? "any"
+        ? bareIsFree && shape === "bare"
+          ? "free"
+          : "any"
         : shape === "bare" || shape === "module"
           ? "free"
           : shape === "self" || family === "go"

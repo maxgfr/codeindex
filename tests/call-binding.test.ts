@@ -1048,3 +1048,32 @@ describe("a C++ declaration in an unnamed namespace", () => {
     }
   });
 });
+
+// PHP writes a method call with its object or its class, so `abort()` is the
+// function even inside a class that has a method `abort`.
+describe("a bare PHP call reaches functions only", () => {
+  const FILES: Record<string, string> = {
+    "helpers.php": "<?php\nif (! function_exists('abort')) {\n  function abort($code) {}\n}\n",
+    "App.php": "<?php\nclass App {\n  public function abort($c) {}\n  public function lone() {}\n  public function run() { abort(1); }\n  public function own() { $this->abort(1); }\n}\n",
+    "Gate.php": "<?php\nclass Gate {\n  public function check() { abort(403); }\n  public function none() { lone(); }\n  public function make() { new App(); }\n}\n",
+  };
+  it("binds each call to the function, the method or nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-php-bare-"));
+    try {
+      for (const [rel, src] of Object.entries(FILES)) writeFileSync(join(dir, rel), src);
+      const local = scanRepo(dir);
+      const edges = buildSymbolGraph(local, importPairsFor(local))
+        .edges.filter((e) => e.kind === "calls")
+        .map((e) => `${e.from} -> ${e.to}`)
+        .sort();
+      expect(edges).toEqual([
+        "App.php#App/own -> App.php#App/abort",
+        "App.php#App/run -> helpers.php#abort",
+        "Gate.php#Gate/check -> helpers.php#abort",
+        "Gate.php#Gate/make -> App.php#App",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
