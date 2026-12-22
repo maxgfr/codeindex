@@ -1,10 +1,18 @@
-import { describe, it, expect } from "vitest";
+import { afterAll, describe, it, expect } from "vitest";
 import { spawn } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OUTPUT_SCHEMAS, PROTOCOL_VERSIONS, structuredContentFor, toolsFor } from "../src/mcp.js";
 
 const CLI = fileURLToPath(new URL("../scripts/cli.mjs", import.meta.url));
 const REPO = fileURLToPath(new URL("./fixtures/mini-repo", import.meta.url));
+// For the tools that write: another test file scans REPO at the same time, and
+// a `.codeindex` that appears between two of its scans makes them differ.
+const WRITTEN = mkdtempSync(join(tmpdir(), "ci-mcp-output-"));
+cpSync(REPO, WRITTEN, { recursive: true, filter: (path) => !path.includes(".codeindex") });
+afterAll(() => rmSync(WRITTEN, { recursive: true, force: true }));
 
 // A JSON Schema checker covering exactly the keywords OUTPUT_SCHEMAS uses:
 // type (incl. array-of-type), properties, required, items, oneOf, enum,
@@ -65,8 +73,9 @@ async function session(
   calls: { name: string; arguments: Record<string, unknown> }[],
   version: string,
   flags: string[] = [],
+  repo = REPO,
 ) {
-  const proc = spawn("node", [CLI, "mcp", "--repo", REPO, ...flags], { stdio: ["pipe", "pipe", "ignore"] });
+  const proc = spawn("node", [CLI, "mcp", "--repo", repo, ...flags], { stdio: ["pipe", "pipe", "ignore"] });
   const pending = new Map<number, (m: Record<string, unknown>) => void>();
   let buf = "";
   proc.stdout.on("data", (d: Buffer) => {
@@ -143,6 +152,7 @@ const CASES: Record<string, Record<string, unknown>> = {
   insert_before_symbol: {},
 };
 
+const MEMORY_WRITERS = ["write_memory", "delete_memory"];
 const EDIT_TOOLS = ["replace_symbol_body", "insert_after_symbol", "insert_before_symbol"];
 
 describe("outputSchema / structuredContent", () => {
@@ -166,10 +176,13 @@ describe("outputSchema / structuredContent", () => {
 
   it("validates the REAL response of every schema-declaring tool", async () => {
     const names = Object.keys(CASES).filter((n) => !EDIT_TOOLS.includes(n));
-    const { results } = await session(
-      names.map((name) => ({ name, arguments: CASES[name]! })),
-      "2025-11-25",
-    );
+    const calls = names.map((name) => ({ name, arguments: CASES[name]! }));
+    const writes = calls.filter((c) => MEMORY_WRITERS.includes(c.name));
+    const reads = calls.filter((c) => !MEMORY_WRITERS.includes(c.name));
+    const results = {
+      ...(await session(reads, "2025-11-25")).results,
+      ...(await session(writes, "2025-11-25", [], WRITTEN)).results,
+    };
     for (const name of names) {
       const res = results[name]!;
       expect(res.isError, `${name} errored: ${JSON.stringify(res.content)}`).not.toBe(true);
