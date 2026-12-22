@@ -200,8 +200,13 @@ describe("PHP import scan", () => {
       "return [require('d.php'), @include 'e.php'];",
       "$x and require_once 'f.php';",
       "function f() { return require 'g.php'; }",
+      "$c = ['db' => require 'h.php', 'x' => $this->require('no.php')];",
+      "$f = fn() => require __DIR__ . '/i.php';",
+      "$all = ['a' => 1] + require 'j.php';",
+      "function g() { yield require 'k.php'; yield from require 'l.php'; }",
+      "/* why */ require 'm.php';",
     ].join("\n");
-    expect(specs(".php", src)).toEqual(["./a.php", "./b.php", "./c.php", "./d.php", "./e.php", "./f.php", "./g.php"]);
+    expect(specs(".php", src)).toEqual(["./a.php", "./b.php", "./c.php", "./d.php", "./e.php", "./f.php", "./g.php", "./h.php", "./i.php", "./j.php", "./k.php", "./l.php", "./m.php"]);
   });
 
   it("expands group and comma uses, skips trait uses, captures directory-anchored includes", () => {

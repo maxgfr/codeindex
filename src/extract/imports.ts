@@ -555,7 +555,7 @@ const PHP_USE_NAME = /^[A-Za-z_][\w\\]*$/;
 // (`'require', 'x'`, `"composer require " . 'x'`), and what followed its quote
 // used to be read as a path, across lines; in a comment it is prose.
 const PHP_INCLUDE =
-  /(?=require|include)(?<=(?:^|[;{}()=,!@&|?:[.]|\b(?:return|and|or|xor|else|do|echo|print|php))\s*)(?:require|include)(?:_once)?\s*\(?\s*(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?['"](?<path>[^'"\r\n]+)['"]/gm;
+  /(?=require|include)(?<=(?:^|[;{}()=,!@&|?:[.+]|=>|\*\/|\b(?:return|yield|from|throw|and|or|xor|else|do|echo|print|php))\s*)(?:require|include)(?:_once)?\s*\(?\s*(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?['"](?<path>[^'"\r\n]+)['"]/gm;
 
 // The joined module path of `from X import name`: `.` + `cli` → `.cli`,
 // `flask` + `json` → `flask.json`.
