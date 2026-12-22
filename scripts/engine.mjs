@@ -21,7 +21,7 @@ var init_types = __esm({
     "use strict";
     ENGINE_VERSION = "2.32.5";
     SCHEMA_VERSION = 5;
-    EXTRACTOR_VERSION = 27;
+    EXTRACTOR_VERSION = 28;
     UNNAMED_RECEIVER = "?";
   }
 });
@@ -2826,7 +2826,7 @@ var init_imports = __esm({
     PHP_TYPE_DECL = /^[ \t]*(?:(?:abstract|final|readonly)[ \t]+)*(?:class|interface|trait|enum)[ \t]+[A-Za-z_]/m;
     PHP_USE = /^([ \t]*)use\s+([^;]*);/gm;
     PHP_USE_NAME = /^[A-Za-z_][\w\\]*$/;
-    PHP_INCLUDE = /\b(?:require|include)(?:_once)?\s*\(?\s*(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?['"](?<path>[^'"]+)['"]/g;
+    PHP_INCLUDE = /(?=require|include)(?<=(?:^|[;{}()=,!@&|?:[.]|\b(?:return|and|or|xor|else|do|echo|print|php))\s*)(?:require|include)(?:_once)?\s*\(?\s*(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?['"](?<path>[^'"\r\n]+)['"]/gm;
   }
 });
 

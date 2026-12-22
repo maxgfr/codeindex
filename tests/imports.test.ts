@@ -185,6 +185,25 @@ describe("Python import scan", () => {
 });
 
 describe("PHP import scan", () => {
+  it("PHP: require inside a string or a comment is a word, not an import", () => {
+    const src = [
+      "<?php",
+      "$reserved = ['include', 'require',",
+      "    'x.php'];",
+      "$args = array_merge([$composer, 'require'], ['a']);",
+      "$cmd = 'composer require '.$name.' --dev';",
+      "$ok = $this->input('include') ? $a : 'b';",
+      "// require 'commented.php';",
+      "require 'a.php';",
+      "$c = require 'b.php';",
+      "if ($x) include('c.php');",
+      "return [require('d.php'), @include 'e.php'];",
+      "$x and require_once 'f.php';",
+      "function f() { return require 'g.php'; }",
+    ].join("\n");
+    expect(specs(".php", src)).toEqual(["./a.php", "./b.php", "./c.php", "./d.php", "./e.php", "./f.php", "./g.php"]);
+  });
+
   it("expands group and comma uses, skips trait uses, captures directory-anchored includes", () => {
     const src = [
       "<?php",

@@ -134,7 +134,9 @@ export const SCHEMA_VERSION = 5;
 // v27: a call keeps any name a declaration may have: Ruby's and Elixir's
 // `valid?` and `save!`, JS's `$fetch()` and `this.#own()`, Unicode names, a
 // shell's `my-fn`. Only ASCII words were recorded, so those had no callers.
-export const EXTRACTOR_VERSION = 27;
+// v28: PHP's `require`/`include` is read where an expression starts, no longer
+// inside a string or a comment (`'require', 'x'`, `"composer require " . 'x'`).
+export const EXTRACTOR_VERSION = 28;
 
 // The receiver of a call made ON something that has no simple name: a literal,
 // a subscript, a parenthesised expression, the result of a constructor. It says
