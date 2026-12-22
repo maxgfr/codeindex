@@ -53,21 +53,33 @@ export interface Cand {
 
 // C# splits one type over several files (`JObject.cs`, `JObject.Async.cs`), each
 // part marked `partial`: they are one declaration, not homonyms that compete.
-// Parts share their kind and namespace; a file-scoped namespace is not recorded
-// as a parent, so without one they must share their directory. The part in the
-// shortest path stands for the type: the others add a suffix to its name.
-function wholeOfPartials<T extends Cand>(cands: readonly T[]): T | undefined {
+// Parts share their kind, outer type, number of type parameters (`Result<T>` is
+// not `Result`), namespace, and directory: the same namespace declared in two
+// places is as often two programs (generated baselines, a sample per folder).
+// The part in the shortest path stands for the type: the others add a suffix
+// to its name.
+function wholeOfPartials<T extends Cand>(cands: readonly T[], namespaceOf: (rel: string) => string | undefined): T | undefined {
   const [first] = cands;
   if (!first || first.lang !== "csharp") return undefined;
-  const one = cands.every(
-    (c) =>
-      c.kind === first.kind &&
-      c.parent === first.parent &&
-      (c.parent !== undefined || dirOf(c.file) === dirOf(first.file)) &&
-      /\bpartial\s+(?:class|struct|interface|record)\b/.test(c.signature ?? ""),
-  );
+  const arity = partialArity(first);
+  const one =
+    arity !== undefined &&
+    cands.every(
+      (c) =>
+        c.kind === first.kind &&
+        c.parent === first.parent &&
+        dirOf(c.file) === dirOf(first.file) &&
+        namespaceOf(c.file) === namespaceOf(first.file) &&
+        partialArity(c) === arity,
+    );
   if (!one) return undefined;
   return cands.reduce((a, b) => (b.file.length - a.file.length || byStr(b.file, a.file)) < 0 ? b : a);
+}
+
+// How many type parameters a `partial` C# declaration takes; undefined for any other.
+function partialArity(c: Cand): number | undefined {
+  const m = /\bpartial\s+(?:class|struct|interface|record(?:\s+(?:class|struct))?)\s+\w+\s*(?:<([^>]*)>)?/.exec(c.signature ?? "");
+  return m ? (m[1]?.split(",").length ?? 0) : undefined;
 }
 
 // Pick a single candidate for a call: the sole candidate, else the one sharing
@@ -78,7 +90,11 @@ function wholeOfPartials<T extends Cand>(cands: readonly T[]): T | undefined {
 // score clears `tied`, so it ends true exactly when the maximum occurs twice.
 // Returns the chosen object itself, so a binder passing richer records (a
 // CodeSymbol, a type def) gets its own record back.
-export function pickCandidate<T extends Cand>(callerRel: string, cands: readonly T[]): T | undefined {
+export function pickCandidate<T extends Cand>(
+  callerRel: string,
+  cands: readonly T[],
+  namespaceOf: (rel: string) => string | undefined = () => undefined,
+): T | undefined {
   if (cands.length === 1) return cands[0];
   if (cands.length === 0) return undefined;
   let best: T | undefined;
@@ -95,7 +111,10 @@ export function pickCandidate<T extends Cand>(callerRel: string, cands: readonly
     }
   }
   if (!tied) return best;
-  return wholeOfPartials(cands.filter((c) => sharedSegments(callerRel, c.file) === bestScore));
+  return wholeOfPartials(
+    cands.filter((c) => sharedSegments(callerRel, c.file) === bestScore),
+    namespaceOf,
+  );
 }
 
 // --- Shared binder plumbing -------------------------------------------------

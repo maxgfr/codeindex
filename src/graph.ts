@@ -174,7 +174,9 @@ export function buildGraph(
       // edge carries the dependency when it is in-repo, and when it comes
       // from a package (`DataLoaderConfig` from npm) a declaration of the same
       // name elsewhere in the repo is not what the file uses.
-      const imported = new Set([...(f.importedNames ?? []), ...(f.importAliases ?? []).map((a) => a.local)]);
+      // A C# alias is no import edge: what it names is still a use.
+      const renamed = f.lang === "csharp" ? [] : (f.importAliases ?? []);
+      const imported = new Set([...(f.importedNames ?? []), ...renamed.map((a) => a.local)]);
       const family = familyOf(f.lang);
       const perTarget = new Map<string, number>();
       for (const id of f.idents) {

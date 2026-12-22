@@ -138,7 +138,12 @@ export const SCHEMA_VERSION = 5;
 // inside a string or a comment (`'require', 'x'`, `"composer require " . 'x'`).
 // v29: a Go import is read from the import declarations alone, no longer from
 // the example in a package's doc comment or from a raw string.
-export const EXTRACTOR_VERSION = 29;
+// v30: C# `using X = A.B;` is recorded as an import alias, its calls say when a
+// capitalised receiver is a value, `base.f()` has the receiver `super`, and the
+// part of a file its grammar cannot parse still gives its declarations; PHP's
+// `require` is read wherever it is code (`case require`, `RETURN require`), not
+// in a string that quotes one.
+export const EXTRACTOR_VERSION = 30;
 
 // The receiver of a call made ON something that has no simple name: a literal,
 // a subscript, a parenthesised expression, the result of a constructor. It says
@@ -298,14 +303,18 @@ export interface FileRecord {
   // `items[0].run()`), and
   // — absent for a bare call (`get()`) or a computed/complex receiver
   // (`fetch().then(...)`). Receiver-gated sink catalogs (ultrasec) key on it.
-  calls?: { name: string; line: number; receiver?: string }[];
+  // `onValue` (C#) says a capitalised receiver is no bare name: a member
+  // (`x.Services.Add()`), a construction or a cast, where `Assert.Equal()` may
+  // name a type.
+  calls?: { name: string; line: number; receiver?: string; onValue?: true }[];
   // JS/TS named-import bindings (cap 256, deduped, sorted) — feeds the JS/TS
   // import-evidence gate in call resolution.
   importedNames?: string[];
   // Import bindings that rename (cap 256, deduped, sorted by local, name,
   // from): JS `{ a as b }` / default / namespace imports and the module's own
   // `export default X`, Python module imports and `from m import a as b`, Go
-  // package aliases. AST tier only; absent when the file has none.
+  // package aliases, Rust, PHP and C# renames. AST tier only; absent when the
+  // file has none.
   importAliases?: ImportAlias[];
   // A per-file extraction cap truncated this record's symbols. Same doctrine as
   // the walk's `capped`: a bounded result says so instead of looking complete.

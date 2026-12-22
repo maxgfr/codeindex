@@ -59,9 +59,18 @@ const BARE_IS_FREE = new Set([...SHAPED, "php"]);
 
 // Families where a capitalised receiver with no declared type is a TYPE by
 // convention (`Path(p).resolve()`, `Repo.find()`, `new TextEncoder().encode()`):
-// its call reaches that type's members or nothing. Not Go or C#, where a
-// capitalised name is as often a value — an exported field, a property.
+// its call reaches that type's members or nothing. Not Go, where a capitalised
+// name is as often a value (an exported field), nor C#, where a property is
+// one too: there the name must be no value's (see namesType).
 const TYPE_CASE = new Set(["js", "python", "java", "ruby", "rust", "kotlin", "scala", "php", "c", "swift", "dart"]);
+// Families where every supertype is stated, so a type the repo does not declare
+// (Java's `List`) takes no member from an interface here.
+const STATED_BASES = new Set(["java", "kotlin"]);
+// What a C# name may be declared as besides a type.
+const VALUE_KINDS = new Set(["property", "field", "const", "event"]);
+// A C# extension method: called on a value of its first parameter's type, whose
+// name is captured without its namespace.
+const EXTENSION = /\(\s*(?:\[[^\]]*\]\s*)*(?:(?:scoped|ref|in|readonly)\s+)*this\s+(?:(?:scoped|ref|in|readonly)\s+)*(?:[\w.:]*[.:])?(\w+)/;
 const TRAIT_KINDS = new Set(["trait", "interface", "protocol"]);
 // What a declaration of a receiver's name says the receiver is.
 const TYPE_KINDS = new Set(["class", "struct", "interface", "trait", "enum", "type", "union", "record", "object", "protocol", "module", "namespace", "contract", "library"]);
@@ -142,6 +151,7 @@ export interface CallSite {
   name: string;
   line: number;
   receiver?: string;
+  onValue?: true;
 }
 
 /** What one call site binds to. `corroborated`: stated evidence (the file itself, an import, a re-export chain, package membership) backs it; false for a name-only inference. */
@@ -206,6 +216,8 @@ function goReceiverVar(s: CodeSymbol | undefined): string | undefined {
  * the same facts to bind a base-class name.
  */
 export interface BindScope {
+  /** The first namespace or package `rel` declares, if any. */
+  namespaceOf(rel: string): string | undefined;
   /** The files `rel` imports (resolved, self-pairs dropped). */
   targets(rel: string): ReadonlySet<string> | undefined;
   /** The defs of `group` that `f` reaches through a stated import, a re-export chain or its package — never `f` itself. */
@@ -423,6 +435,23 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
   const goPackageName = (dir: string): string | undefined =>
     packageOf("go", dir).find((m) => !isGoTest(m.rel))?.symbols.find((s) => s.kind === "package")?.name;
 
+  // The files declaring the namespace of the C# type `path` names: written from
+  // the root or from a namespace around `f`, and nested in one type at most.
+  // None when it has no namespace; null when that is not one of the repo's.
+  const csharpFiles = (f: FileRecord, path: string): string[] | null => {
+    const segs = path.split(".");
+    if (segs.length === 1) return [];
+    const around = f.pkg?.split(".") ?? [];
+    for (let outer = around.length; outer >= 0; outer--) {
+      for (const cut of [1, 2]) {
+        const ns = [...around.slice(0, outer), ...segs.slice(0, -cut)].join(".");
+        const files = segs.length > cut ? ctx!.csharpNamespaces.get(ns) : undefined;
+        if (files) return files;
+      }
+    }
+    return null;
+  };
+
   const aliases = (f: FileRecord): FileAliases => {
     const goFile = f.lang === "go";
     if (!f.importAliases?.length && !(goFile && f.refs.length)) return NO_ALIASES;
@@ -458,6 +487,11 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
     } else {
       for (const al of f.importAliases ?? []) {
         if (al.from === undefined) continue; // the module's own `export default X`
+        if (f.lang === "csharp") {
+          const files = csharpFiles(f, al.from);
+          if (!a.names.has(al.local)) a.names.set(al.local, { name: al.name, files, external: files === null });
+          continue;
+        }
         const t = resolved(al.from);
         if (al.name === "*") {
           addModule(al.local, t ? [t] : null);
@@ -486,7 +520,7 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
     return a;
   };
 
-  return { targets: (rel) => targetsOf.get(rel), reached, within, aliases };
+  return { namespaceOf: (rel) => fileOf(rel)?.pkg, targets: (rel) => targetsOf.get(rel), reached, within, aliases };
 }
 
 // One name's definitions, three ways. `any` keeps the first per (name, file)
@@ -576,6 +610,25 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
   const inTrait = (d: CodeSymbol): boolean =>
     d.parent !== undefined &&
     (traits ??= new Set(scan.files.flatMap((f) => f.symbols.filter((s) => TRAIT_KINDS.has(s.kind)).map((s) => `${f.rel}\0${s.name}`)))).has(`${d.file}\0${d.parent}`);
+
+  // Every name a family declares, and those it gives a value, whatever their
+  // visibility and whatever `only` asks for. A C# namespace's segments count as
+  // values: `new Metadata.Column()` says nothing of a type `Metadata`.
+  const declaredMemo = new Map<string, { names: Set<string>; values: Set<string> }>();
+  const declaredIn = (family: string): { names: Set<string>; values: Set<string> } => {
+    let d = declaredMemo.get(family);
+    if (d) return d;
+    declaredMemo.set(family, (d = { names: new Set(), values: new Set() }));
+    for (const file of scan.files) {
+      if (familyOf(file.lang) !== family) continue;
+      for (const s of file.symbols) {
+        d.names.add(s.name);
+        if (VALUE_KINDS.has(s.kind)) d.values.add(s.name);
+      }
+      if (family === "csharp") for (const seg of file.pkg?.split(".") ?? []) d.values.add(seg);
+    }
+    return d;
+  };
 
   // Declarations nested in a FUNCTION (a closure, a helper `def` inside a
   // test): they have a `parent`, but it is not a type, so they are not
@@ -873,6 +926,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       selfType?: string;
       typeHint?: string;
       typed?: boolean;
+      onValue?: boolean; // see CallSite
       results: Map<string, Resolved | null>;
     }
     const reading = (shape: Shape, receiver?: string, selfType?: string, typeHint?: string, typed?: boolean): Reading =>
@@ -891,6 +945,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
     // capitalised name with a lowercase letter (`API`, `RED` are constants)
     // that nothing in the repo declares as a value.
     const namesType = (receiver: string): boolean => {
+      if (family === "csharp" && /^[A-Z]/.test(receiver) && /[a-z]/.test(receiver)) return !declaredIn(family).values.has(receiver);
       if (!TYPE_CASE.has(family) || !/^[A-Z]/.test(receiver) || !/[a-z]/.test(receiver)) return false;
       const kind = receiverKind(receiver);
       return kind === "type" || kind === "unknown" || (kind === "function" && !CAPITAL_FUNCTIONS.has(family));
@@ -922,7 +977,8 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
           if (!rustModules?.has(receiver)) (rustModules ??= new Map()).set(receiver, [f.rel]);
         }
       }
-      let r = byReceiver.get(receiver);
+      const key = c.onValue ? `${receiver}\u0000value` : receiver;
+      let r = byReceiver.get(key);
       if (r) return r;
       const self = (t: string | undefined): Reading => reading("self", receiver, t, t);
       // Outside Rust, `super` depends on the enclosing class: read in scope.
@@ -941,10 +997,11 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         else if (!SHAPED.has(family)) {
           // A variable named after a type this file declares: `store.get()`.
           const named = typeNamedLike(receiver);
-          r = named ? self(named) : reading("foreign", receiver, undefined, aliases.names.get(receiver)?.name ?? receiver, namesType(receiver));
+          r = named ? self(named) : reading("foreign", receiver, undefined, aliases.names.get(receiver)?.name ?? receiver, (family === "csharp" && aliases.names.has(receiver)) || namesType(receiver));
         }
         if (r) {
-          byReceiver.set(receiver, r);
+          if (c.onValue && r.shape === "foreign") r = { ...r, onValue: true };
+          byReceiver.set(key, r);
           return r;
         }
       }
@@ -976,7 +1033,11 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       // is read like `self`; one declared elsewhere names the type to prefer.
       if (receiver === "super") {
         const cls = classAround(e);
-        const base = cls !== undefined ? baseOf(cls) : undefined;
+        const base = cls !== undefined ? (baseOf(cls) ?? (family === "csharp" ? [...ancestorsOf(cls)][0] : undefined)) : undefined;
+        // C#: the base is a named type — its members or nothing, and nothing
+        // when the class states none (`object`'s). Another part may state it.
+        if (family === "csharp" && cls !== undefined)
+          return base === undefined ? OUTSIDE : reading("self", receiver, ownTypes.has(base) ? base : undefined, base, true);
         return base !== undefined && ownTypes.has(base) ? self(base) : reading("foreign", receiver, undefined, base);
       }
       // The enclosing header states the receiver's type: Go's method receiver
@@ -996,15 +1057,25 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       // A receiver that names a type reaches that type's members — its own,
       // or a trait's or interface's it may implement — or nothing:
       // `new TextEncoder().encode()` is no call to a free function `encode`.
-      const prefer = (list: CodeSymbol[]): CodeSymbol[] => {
-        if (!how.typed || recall) return preferParent(list, typeHint, receiver);
+      const membersOfType = (list: CodeSymbol[]): CodeSymbol[] => {
         // Ruby and C++ qualify a nested type's name (`Net::HTTPResponse`).
         const own = list.filter((d) => d.parent !== undefined && lastSegment(d.parent) === typeHint);
         if (own.length) return own;
         // A member the type inherits or mixes in (`Child.make()` on Base).
         const up = typeHint !== undefined ? ancestorsOf(typeHint) : new Set<string>();
-        const inherited = list.filter((d) => d.parent !== undefined && up.has(lastSegment(d.parent)));
-        return inherited.length ? inherited : list.filter(inTrait);
+        // C# overrides level after level: the nearest type declaring it.
+        if (family === "csharp") {
+          const nearest = [...up].find((t) => list.some((d) => d.parent === t));
+          return list.filter((d) => nearest !== undefined && d.parent === nearest);
+        }
+        return list.filter((d) => d.parent !== undefined && up.has(lastSegment(d.parent)));
+      };
+      const prefer = (list: CodeSymbol[]): CodeSymbol[] => {
+        if (!how.typed || recall) return preferParent(list, typeHint, receiver);
+        const members = membersOfType(list);
+        if (members.length) return members;
+        if (STATED_BASES.has(family) && typeHint !== undefined && !declaredIn(family).names.has(typeHint)) return [];
+        return list.filter(inTrait);
       };
       if (shape === "outside") return null;
       // One of Ruby's own names, on something that is not said to be the
@@ -1097,7 +1168,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
             for (const d of scope.within(hiddenGroup(callee, family, pool), restrict, callee)) if (!hits.includes(d)) hits.push(d);
           }
           if (family === "rust") hits = hits.filter(reachable);
-          const chosen = pickCandidate(f.rel, hits);
+          const chosen = pickCandidate(f.rel, hits, scope.namespaceOf);
           if (chosen) return { hit: { def: chosen, corroborated: true }, local: false };
           if (hits.length) return null; // a proximity tie
           // An in-repo module that does not visibly declare the name. JS/TS
@@ -1108,11 +1179,33 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         }
       }
 
+      // C#: a named type's member, looked for among all of its own (the tables
+      // below keep one homonym per file); else an extension method, on a value
+      // (`new Doc().Print()`, `x.Services.AddApp()`) or on the enclosing
+      // object's property when it is named after its type (`Request.IsLocal()`
+      // for `this HttpRequest`, `ClrType.IsNullable()` for `this Type`).
+      // `Assert.Contains()` is no extension's.
+      if (family === "csharp" && how.typed && !recall) {
+        const all = (byName.get(callee) ?? []).filter((d) => d.exported && familyOf(d.lang) === family && d.file !== f.rel);
+        let found = membersOfType(all);
+        if (!found.length)
+          found = all.filter((d) => {
+            const of = EXTENSION.exec(d.signature ?? "")?.[1];
+            return of !== undefined && (how.onValue === true || of.endsWith(typeHint!) || typeHint!.endsWith(of));
+          });
+        const firsts = [...new Map(found.map((d) => [d.file, d] as const).reverse()).values()];
+        const stated = new Set(corroborated(callee, "any").map((d) => d.file));
+        const near = firsts.filter((d) => stated.has(d.file));
+        const tail = isTail(f.rel);
+        const chosen = pickCandidate(f.rel, near.length ? near : firsts.filter((d) => !isTestCase(d.file) && (tail || !isTail(d.file))), scope.namespaceOf);
+        return chosen ? { hit: { def: chosen, corroborated: near.length > 0 }, local: false } : null;
+      }
+
       // 3. Everything the file reaches by stated evidence.
       const reached = corroborated(callee, pool);
       const stated = prefer(family === "rust" ? reached.filter(reachable) : rubyCore ? reached.filter(saysOwner) : reached);
       if (stated.length) {
-        const chosen = pickCandidate(f.rel, stated);
+        const chosen = pickCandidate(f.rel, stated, scope.namespaceOf);
         return chosen ? { hit: { def: chosen, corroborated: true }, local: false } : null;
       }
 
@@ -1133,7 +1226,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         // never calls into tests, examples or scripts.
         guesses = guesses.filter((d) => !isTestCase(d.file) && (tail || !isTail(d.file)));
       }
-      const chosen = pickCandidate(f.rel, prefer(guesses));
+      const chosen = pickCandidate(f.rel, prefer(guesses), scope.namespaceOf);
       return chosen ? { hit: { def: chosen, corroborated: false }, local: false } : null;
     };
 

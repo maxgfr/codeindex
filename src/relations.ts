@@ -124,14 +124,14 @@ function resolveAll(scan: RepoScan, importPairs: Set<string>, ctx?: ResolveConte
       if (renamed) {
         // The import says where the base comes from; outside the repo, nowhere.
         if (!renamed.files) continue;
-        target = pickCandidate(f.rel, scope.within(group, renamed.files, name));
+        target = pickCandidate(f.rel, scope.within(group, renamed.files, name), scope.namespaceOf);
       } else {
         // Prefer a candidate the file actually imports (or declares itself);
         // fall back to proximity.
         const imported = scope.reached(group, f, name);
         const local = group.byFile.get(f.rel);
         if (local) imported.push(local);
-        target = pickCandidate(f.rel, imported.length ? imported : group.list);
+        target = pickCandidate(f.rel, imported.length ? imported : group.list, scope.namespaceOf);
       }
       if (!target) continue;
       out.push({
