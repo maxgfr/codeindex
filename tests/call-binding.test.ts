@@ -957,3 +957,43 @@ describe("the receiver forms the fourth review left", () => {
     });
   }
 });
+
+// A C# type split over files is one type: its parts used to tie as homonyms,
+// so nothing that built or extended it was bound to it.
+describe("the partial declarations of one C# type", () => {
+  const bound = (files: Record<string, string>): string[] => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-partial-"));
+    try {
+      for (const [rel, src] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, rel)), { recursive: true });
+        writeFileSync(join(dir, rel), src);
+      }
+      const local = scanRepo(dir);
+      return buildArtifactsFromScan(local)
+        .graph.fileEdges.filter((e) => e.kind === "call" || e.kind === "extends")
+        .map((e) => `${e.from} ${e.kind} ${e.to}`)
+        .sort();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const USE = "namespace App.Tests {\n  class T : Doc {\n    void Run() { new Doc(); }\n  }\n}\n";
+
+  it("binds to the main part, whichever namespace form declares it", () => {
+    const block = (body: string) => `namespace App {\n  public partial class Doc { ${body} }\n}\n`;
+    const scoped = (body: string) => `namespace App;\npublic sealed partial class Doc { ${body} }\n`;
+    for (const part of [block, scoped])
+      expect(
+        bound({ "src/Doc.Async.cs": part("void LoadAsync() {}"), "src/Doc.cs": part("void Load() {}"), "test/T.cs": USE }),
+      ).toEqual(["test/T.cs call src/Doc.cs", "test/T.cs extends src/Doc.cs"]);
+  });
+
+  it("still binds nothing between two types that share a name", () => {
+    const part = (ns: string, word: string) => `namespace ${ns} {\n  public ${word}class Doc { }\n}\n`;
+    expect(bound({ "a/Doc.cs": part("A", "partial "), "b/Doc.cs": part("B", "partial "), "test/T.cs": USE })).toEqual([]);
+    expect(bound({ "a/Doc.cs": part("A", ""), "a/Doc2.cs": part("A", ""), "test/T.cs": USE })).toEqual([]);
+    expect(
+      bound({ "a/Doc.cs": "namespace A;\npartial class Doc { }\n", "b/Doc.cs": "namespace B;\npartial class Doc { }\n", "test/T.cs": USE }),
+    ).toEqual([]);
+  });
+});

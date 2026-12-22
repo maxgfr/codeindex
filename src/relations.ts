@@ -72,6 +72,8 @@ interface TypeDef {
   kind: string;
   lang: string;
   line: number;
+  parent?: string;
+  signature?: string;
 }
 
 // name → family → every type-ish definition of it, deduped per file.
@@ -80,7 +82,7 @@ function typeDefs(scan: RepoScan): DefTable<TypeDef> {
   for (const f of scan.files) {
     for (const s of f.symbols) {
       if (!TYPE_KINDS.has(s.kind)) continue;
-      addDef(defs, s.name, { name: s.name, file: s.file, kind: s.kind, lang: s.lang, line: s.line });
+      addDef(defs, s.name, { name: s.name, file: s.file, kind: s.kind, lang: s.lang, line: s.line, parent: s.parent, signature: s.signature });
     }
   }
   return defs;

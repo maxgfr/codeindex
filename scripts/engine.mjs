@@ -13914,7 +13914,7 @@ function typeDefs(scan2) {
   for (const f of scan2.files) {
     for (const s of f.symbols) {
       if (!TYPE_KINDS2.has(s.kind)) continue;
-      addDef(defs, s.name, { name: s.name, file: s.file, kind: s.kind, lang: s.lang, line: s.line });
+      addDef(defs, s.name, { name: s.name, file: s.file, kind: s.kind, lang: s.lang, line: s.line, parent: s.parent, signature: s.signature });
     }
   }
   return defs;
@@ -16716,6 +16716,15 @@ function sharedSegments(a, b) {
   const endB = i2 === b.length || b.charCodeAt(i2) === 47;
   return endA && endB ? n + 1 : n;
 }
+function wholeOfPartials(cands) {
+  const [first] = cands;
+  if (!first || first.lang !== "csharp") return void 0;
+  const one = cands.every(
+    (c2) => c2.kind === first.kind && c2.parent === first.parent && (c2.parent !== void 0 || dirOf(c2.file) === dirOf(first.file)) && /\bpartial\s+(?:class|struct|interface|record)\b/.test(c2.signature ?? "")
+  );
+  if (!one) return void 0;
+  return cands.reduce((a, b) => (b.file.length - a.file.length || byStr(b.file, a.file)) < 0 ? b : a);
+}
 function pickCandidate(callerRel, cands) {
   if (cands.length === 1) return cands[0];
   if (cands.length === 0) return void 0;
@@ -16732,7 +16741,8 @@ function pickCandidate(callerRel, cands) {
       tied = true;
     }
   }
-  return tied ? void 0 : best;
+  if (!tied) return best;
+  return wholeOfPartials(cands.filter((c2) => sharedSegments(callerRel, c2.file) === bestScore));
 }
 function addDef(table, name2, def) {
   let families = table.get(name2);
@@ -16802,6 +16812,7 @@ var init_calls = __esm({
     "use strict";
     init_bind();
     init_sort();
+    init_util();
     JS_FAMILY = /* @__PURE__ */ new Set(["typescript", "javascript", "vue", "svelte", "astro"]);
   }
 });

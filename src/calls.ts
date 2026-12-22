@@ -3,6 +3,7 @@ import type { RepoScan } from "./scan.js";
 import type { ResolveContext } from "./resolve.js";
 import { createCallBinder } from "./bind.js";
 import { byStr } from "./sort.js";
+import { dirOf } from "./util.js";
 
 // Collapse TypeScript/JavaScript to one family so a call in a `.ts` file can bind
 // to a def in a `.js` file (and vice versa) but never crosses into an unrelated
@@ -45,11 +46,34 @@ function sharedSegments(a: string, b: string): number {
 export interface Cand {
   file: string;
   lang: string;
+  kind?: string;
+  parent?: string;
+  signature?: string;
+}
+
+// C# splits one type over several files (`JObject.cs`, `JObject.Async.cs`), each
+// part marked `partial`: they are one declaration, not homonyms that compete.
+// Parts share their kind and namespace; a file-scoped namespace is not recorded
+// as a parent, so without one they must share their directory. The part in the
+// shortest path stands for the type: the others add a suffix to its name.
+function wholeOfPartials<T extends Cand>(cands: readonly T[]): T | undefined {
+  const [first] = cands;
+  if (!first || first.lang !== "csharp") return undefined;
+  const one = cands.every(
+    (c) =>
+      c.kind === first.kind &&
+      c.parent === first.parent &&
+      (c.parent !== undefined || dirOf(c.file) === dirOf(first.file)) &&
+      /\bpartial\s+(?:class|struct|interface|record)\b/.test(c.signature ?? ""),
+  );
+  if (!one) return undefined;
+  return cands.reduce((a, b) => (b.file.length - a.file.length || byStr(b.file, a.file)) < 0 ? b : a);
 }
 
 // Pick a single candidate for a call: the sole candidate, else the one sharing
 // the strictly-most leading path segments with the caller. A tie at the maximum
-// (or an empty list) is unresolvable — return undefined so the caller skips it.
+// (or an empty list) is unresolvable — return undefined so the caller skips it
+// — unless what ties is one C# type in several partial declarations.
 // The answer depends on the candidate SET, never its order: a strictly higher
 // score clears `tied`, so it ends true exactly when the maximum occurs twice.
 // Returns the chosen object itself, so a binder passing richer records (a
@@ -70,7 +94,8 @@ export function pickCandidate<T extends Cand>(callerRel: string, cands: readonly
       tied = true;
     }
   }
-  return tied ? undefined : best;
+  if (!tied) return best;
+  return wholeOfPartials(cands.filter((c) => sharedSegments(callerRel, c.file) === bestScore));
 }
 
 // --- Shared binder plumbing -------------------------------------------------
