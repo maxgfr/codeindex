@@ -1117,3 +1117,45 @@ describe("a call keeps any name a declaration may have", () => {
     expect(names("a.sh", "./run.sh 1\n[ -f x ]\n/bin/ls\nf\n")).toEqual(["f"]);
   });
 });
+
+// `list.include?(x)` is Array's. Ruby's own names reach a method of the repo
+// only through a receiver that names its class.
+describe("a Ruby call to a name the core classes answer to", () => {
+  it("binds where the receiver says whose it is, and nowhere else", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-ruby-core-"));
+    const files: Record<string, string> = {
+      "magic_comment.rb": "class MagicComment\n  def any?; end\n  def self.exist?(x); end\n  def valid?; end\n  def go; self.any?; end\nend\n",
+      "sub.rb": "class Sub < MagicComment\n  def sub_go; self.any?; end\nend\n",
+      "main.rb": [
+        "def lists(list, x) = list.any?",
+        "def bare(x) = any?(x)",
+        "def named(magic_comment) = magic_comment.any?",
+        "def ivar = @magic_comment.any?",
+        "def built = MagicComment.new.any?",
+        "def type(x) = MagicComment.exist?(x)",
+        "def core(x) = File.exist?(x)",
+        "def own(x) = x.valid?",
+        "",
+      ].join("\n"),
+    };
+    try {
+      for (const [rel, src] of Object.entries(files)) writeFileSync(join(dir, rel), src);
+      const local = scanRepo(dir);
+      const edges = buildSymbolGraph(local, importPairsFor(local))
+        .edges.filter((e) => e.kind === "calls" && /[?!]$/.test(e.to))
+        .map((e) => `${e.from} -> ${e.to.slice(e.to.indexOf("#") + 1)}`)
+        .sort();
+      expect(edges).toEqual([
+        "magic_comment.rb#MagicComment/go -> MagicComment/any?",
+        "main.rb#built -> MagicComment/any?",
+        "main.rb#ivar -> MagicComment/any?",
+        "main.rb#named -> MagicComment/any?",
+        "main.rb#own -> MagicComment/valid?",
+        "main.rb#type -> MagicComment/exist?",
+        "sub.rb#Sub/sub_go -> MagicComment/any?",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

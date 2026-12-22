@@ -16677,6 +16677,15 @@ function createCallBinder(scan2, pairs, opts = {}) {
         return inherited.length ? inherited : list.filter(inTrait);
       };
       if (shape === "outside") return null;
+      const rubyCore = family === "ruby" && !recall && RUBY_CORE.has(name2);
+      const plain2 = (n) => n.replace(/\W|_/g, "").toLowerCase();
+      const saysOwner = (d) => {
+        if (how.typed) return true;
+        if (d.parent === void 0 || shape === "bare") return false;
+        const owner = lastSegment(d.parent);
+        if (selfType !== void 0) return ancestorsOf(selfType).has(owner);
+        return plain2(owner) === plain2(typeHint ?? receiver ?? "");
+      };
       const bareRust = family === "rust" && shape === "bare";
       const scopeLine = receiver?.startsWith(INLINE_SUPER) ? Number(receiver.slice(INLINE_SUPER.length)) : void 0;
       const reachable = (d) => !(bareRust && d.kind === "enum-member" && !variantInScope(d)) && !(scopeLine !== void 0 && (d.file !== f.rel || modScope(d.line) !== scopeLine));
@@ -16724,7 +16733,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
         }
       }
       const reached = corroborated(callee, pool);
-      const stated = prefer(family === "rust" ? reached.filter(reachable) : reached);
+      const stated = prefer(family === "rust" ? reached.filter(reachable) : rubyCore ? reached.filter(saysOwner) : reached);
       if (stated.length) {
         const chosen2 = pickCandidate(f.rel, stated);
         return chosen2 ? { hit: { def: chosen2, corroborated: true }, local: false } : null;
@@ -16732,7 +16741,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
       const group = exportedGroup(callee, family, recall ? "any" : guessPool);
       if (!group) return null;
       const outside = defsOutside(group, f.rel);
-      const cands = family === "rust" ? outside.filter(reachable) : outside;
+      const cands = family === "rust" ? outside.filter(reachable) : rubyCore ? outside.filter(saysOwner) : outside;
       if (!cands.length) return null;
       let guesses = [...cands];
       if (recall) {
@@ -16757,7 +16766,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
   };
   return { forFile };
 }
-var REFERENCE_KINDS3, STRICT, SHAPED, BARE_IS_FREE, TYPE_CASE, TRAIT_KINDS, TYPE_KINDS3, CALLABLE_KINDS, CAPITAL_FUNCTIONS, lastSegment, PACKAGE_DIR, PRIVATE_REACH, NOT_CALLABLE, INLINE_SUPER, MAX_BASE_HOPS, PRELUDE_VARIANTS, SELF_NAMES, FUNCTION_KINDS2, MAX_HOPS, NO_ALIASES, isGoTest, declaredRe, aliasMemo, newTables;
+var REFERENCE_KINDS3, STRICT, SHAPED, BARE_IS_FREE, TYPE_CASE, TRAIT_KINDS, TYPE_KINDS3, CALLABLE_KINDS, CAPITAL_FUNCTIONS, lastSegment, PACKAGE_DIR, PRIVATE_REACH, NOT_CALLABLE, INLINE_SUPER, MAX_BASE_HOPS, PRELUDE_VARIANTS, RUBY_CORE, SELF_NAMES, FUNCTION_KINDS2, MAX_HOPS, NO_ALIASES, isGoTest, declaredRe, aliasMemo, newTables;
 var init_bind = __esm({
   "src/bind.ts"() {
     "use strict";
@@ -16786,6 +16795,9 @@ var init_bind = __esm({
     INLINE_SUPER = "super\0inline\0";
     MAX_BASE_HOPS = 8;
     PRELUDE_VARIANTS = /* @__PURE__ */ new Set(["Ok", "Err", "Some", "None"]);
+    RUBY_CORE = new Set(
+      "absolute_path? add? alive? all? allbits? any? anybits? ascii_compatible? ascii_only? autoclose? autoload? between? binmode? blockdev? capitalize! casecmp? casefold? chardev? chomp! chop! class_variable_defined? close_on_exec? closed? collect! compact! compare_by_identity? const_defined? coredump? cover? delete! delete? delete_prefix! delete_suffix! directory? disjoint? downcase! dst? dummy? empty? encode! end_with? eof? eql? equal? even? exclude_end? executable? executable_real? exist? exited? file? filter! finite? fixed_encoding? flatten! fnmatch? friday? frozen? gmt? grpowned? gsub! has_key? has_value? identical? include? infinite? instance_of? instance_variable_defined? integer? intersect? is_a? key? kind_of? lambda? locked? lstrip! map! match? member? merge! method_defined? monday? nan? negative? next! nil? nobits? none? nonzero? odd? one? overlap? owned? pending_interrupt? pipe? positive? private_method_defined? proper_subset? proper_superset? protected_method_defined? public_method_defined? readable? readable_real? real? reject! respond_to? reverse! rotate! rstrip! saturday? scrub! select! setgid? setuid? shuffle! signaled? singleton_class? size? slice! socket? sort! sort_by! squeeze! start_with? sticky? stop? stopped? strip! sub! subset? succ! success? sunday? superset? swapcase! symlink? thread_variable? thursday? tr! tr_s! transform_keys! transform_values! tty? tuesday? unicode_normalize! unicode_normalized? uniq! upcase! utc? valid_encoding? value? wednesday? world_readable? world_writable? writable? writable_real? zero?".split(" ")
+    );
     SELF_NAMES = /* @__PURE__ */ new Set(["self", "cls", "this", "Self"]);
     FUNCTION_KINDS2 = /* @__PURE__ */ new Set(["function", "method", "def", "constructor", "operator"]);
     MAX_HOPS = 3;

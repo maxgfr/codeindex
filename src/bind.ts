@@ -103,6 +103,30 @@ const MAX_BASE_HOPS = 8;
 // file imports a local enum's variant by name.
 const PRELUDE_VARIANTS = new Set(["Ok", "Err", "Some", "None"]);
 
+// Ruby's prelude, for the names a call can only be a method's: the `?` and `!`
+// methods its core classes answer to (every public one of Ruby 4.0's, without a
+// `require`). `list.include?(x)` is Array's even where one class of the repo
+// declares `include?`, so such a call needs a receiver that names that class.
+const RUBY_CORE = new Set(
+  (
+    "absolute_path? add? alive? all? allbits? any? anybits? ascii_compatible? ascii_only? autoclose? autoload? " +
+    "between? binmode? blockdev? capitalize! casecmp? casefold? chardev? chomp! chop! class_variable_defined? " +
+    "close_on_exec? closed? collect! compact! compare_by_identity? const_defined? coredump? cover? delete! " +
+    "delete? delete_prefix! delete_suffix! directory? disjoint? downcase! dst? dummy? empty? encode! end_with? " +
+    "eof? eql? equal? even? exclude_end? executable? executable_real? exist? exited? file? filter! finite? " +
+    "fixed_encoding? flatten! fnmatch? friday? frozen? gmt? grpowned? gsub! has_key? has_value? identical? " +
+    "include? infinite? instance_of? instance_variable_defined? integer? intersect? is_a? key? kind_of? lambda? " +
+    "locked? lstrip! map! match? member? merge! method_defined? monday? nan? negative? next! nil? nobits? none? " +
+    "nonzero? odd? one? overlap? owned? pending_interrupt? pipe? positive? private_method_defined? proper_subset? " +
+    "proper_superset? protected_method_defined? public_method_defined? readable? readable_real? real? reject! " +
+    "respond_to? reverse! rotate! rstrip! saturday? scrub! select! setgid? setuid? shuffle! signaled? " +
+    "singleton_class? size? slice! socket? sort! sort_by! squeeze! start_with? sticky? stop? stopped? strip! sub! " +
+    "subset? succ! success? sunday? superset? swapcase! symlink? thread_variable? thursday? tr! tr_s! " +
+    "transform_keys! transform_values! tty? tuesday? unicode_normalize! unicode_normalized? uniq! upcase! utc? " +
+    "valid_encoding? value? wednesday? world_readable? world_writable? writable? writable_real? zero?"
+  ).split(" "),
+);
+
 // Receivers that name the enclosing object: JS/TS/Java/C#/C++ `this`, Rust and
 // Ruby `self` (recorded by both tiers), PHP's `$this` (as "this"), Python's
 // `self`/`cls`.
@@ -983,6 +1007,18 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         return inherited.length ? inherited : list.filter(inTrait);
       };
       if (shape === "outside") return null;
+      // One of Ruby's own names, on something that is not said to be the
+      // class declaring it: `scope.include?(v)` and `Scope.new.include?(v)` name
+      // Scope, `self.include?(v)` a base or a mixin of the class around it.
+      const rubyCore = family === "ruby" && !recall && RUBY_CORE.has(name);
+      const plain = (n: string): string => n.replace(/\W|_/g, "").toLowerCase();
+      const saysOwner = (d: CodeSymbol): boolean => {
+        if (how.typed) return true;
+        if (d.parent === undefined || shape === "bare") return false;
+        const owner = lastSegment(d.parent);
+        if (selfType !== undefined) return ancestorsOf(selfType).has(owner);
+        return plain(owner) === plain(typeHint ?? receiver ?? "");
+      };
       // Rust: a tuple variant is reached through its enum (`ParseResult::Ok(…)`,
       // whose receiver names the enum), bare only where its own file imports
       // the variants (variantInScope) — elsewhere a bare `Ok(…)`/`Some(…)` is
@@ -1074,7 +1110,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
 
       // 3. Everything the file reaches by stated evidence.
       const reached = corroborated(callee, pool);
-      const stated = prefer(family === "rust" ? reached.filter(reachable) : reached);
+      const stated = prefer(family === "rust" ? reached.filter(reachable) : rubyCore ? reached.filter(saysOwner) : reached);
       if (stated.length) {
         const chosen = pickCandidate(f.rel, stated);
         return chosen ? { hit: { def: chosen, corroborated: true }, local: false } : null;
@@ -1084,7 +1120,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       const group = exportedGroup(callee, family, recall ? "any" : guessPool);
       if (!group) return null;
       const outside = defsOutside(group, f.rel);
-      const cands = family === "rust" ? outside.filter(reachable) : outside;
+      const cands = family === "rust" ? outside.filter(reachable) : rubyCore ? outside.filter(saysOwner) : outside;
       if (!cands.length) return null;
       let guesses: CodeSymbol[] = [...cands];
       if (recall) {
