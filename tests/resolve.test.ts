@@ -653,6 +653,19 @@ describe("resolution review fixes (2026-10)", () => {
     expect(resolveImport("main.ts", ".ts", "@base/x", c)).toEqual({ kind: "resolved", target: "base/x.ts" });
   });
 
+  it("a directory import reaches its index.d.ts, unless a module that runs is beside it", () => {
+    const c = scratchCtx({
+      "types/index.d.ts": "export declare const x: number;\n",
+      "types/x.test-d.ts": "export {};\n",
+      "lib/index.d.ts": "export declare const y: number;\n",
+      "lib/index.js": "export const y = 1;\n",
+      "main.ts": "export {};\n",
+    });
+    expect(resolveImport("types/x.test-d.ts", ".ts", "./", c)).toEqual({ kind: "resolved", target: "types/index.d.ts" });
+    expect(resolveImport("main.ts", ".ts", "./types", c)).toEqual({ kind: "resolved", target: "types/index.d.ts" });
+    expect(resolveImport("main.ts", ".ts", "./lib", c)).toEqual({ kind: "resolved", target: "lib/index.js" });
+  });
+
   it("a path alias substitutes the specifier literally, '$' included", () => {
     const c = scratchCtx({
       "tsconfig.json": JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "~/*": ["src/*"] } } }),

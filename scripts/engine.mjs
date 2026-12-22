@@ -21,7 +21,7 @@ var init_types = __esm({
     "use strict";
     ENGINE_VERSION = "2.32.5";
     SCHEMA_VERSION = 5;
-    EXTRACTOR_VERSION = 24;
+    EXTRACTOR_VERSION = 25;
     UNNAMED_RECEIVER = "?";
   }
 });
@@ -8624,13 +8624,13 @@ function nameOf(node) {
 }
 function readName(node) {
   if (!node) return void 0;
+  if (node.type === "variable_name") return void 0;
   const kids = node.namedChildren;
   if (kids.length === 0) return IDENT_LEAF.test(node.type) ? node.text : void 0;
   if (node.type === "generic_name") return readName(kids[0]);
   if (node.type === "generic_type") return readName(node.childForFieldName("type") ?? kids[0]);
   if (isGoInstantiation(node)) return readName(node.childForFieldName("operand"));
-  if (node.type === "index_expression" && node.childForFieldName("operand")) return void 0;
-  if (node.type === "element_binding_expression") return void 0;
+  if (INDEXED.test(node.type)) return void 0;
   const seg = node.childForFieldName("name") ?? node.childForFieldName("property") ?? node.childForFieldName("attribute") ?? node.childForFieldName("field") ?? // Callee wrappers that point at the real callee via a `function` field:
   // scala's generic_function (`foo[Int](x)`) and a curried/chained
   // call_expression callee (`curried(a)(b)`) — descend to the inner name
@@ -8814,7 +8814,7 @@ var init_node = __esm({
     GENERIC = /^generic_(?:type|name)$/;
     NEW_NODE = /^(?:new_expression|object_creation_expression|instance_expression)$/;
     CAST = /^(?:as_expression|satisfies_expression|cast_expression|type_assertion|type_assertion_expression)$/;
-    INDEXED = /^(?:subscript(?:_expression)?|index_expression|indexing_expression|element_access_expression|element_reference|array_access|bracket_index_expression|slice_expression)$/;
+    INDEXED = /^(?:subscript(?:_expression)?|index_expression|indexing_expression|element_access_expression|element_reference|array_access|bracket_index_expression|slice_expression|element_binding_expression)$/;
     CALL_NODE = /^(?:call|call_expression|function_call|function_call_expression|method_invocation|invocation_expression|member_call_expression|scoped_call_expression|nullsafe_member_call_expression|method_call_expression)$/;
     TYPE_LIKE = /^[A-Z][\w$]*$/;
     SELF_NODE = /^(this|self)(?:_expression)?$/;
@@ -13649,7 +13649,7 @@ var init_resolve = __esm({
       ".html",
       ".htm"
     ];
-    JS_INDEX = ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs", "index.cjs"];
+    JS_INDEX = ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs", "index.cjs", "index.d.ts"];
     JS_TS2 = /* @__PURE__ */ new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
     SFC_HTML = /* @__PURE__ */ new Set([".vue", ".svelte", ".astro", ".html", ".htm"]);
     PY2 = /* @__PURE__ */ new Set([".py", ".pyi"]);

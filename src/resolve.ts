@@ -181,7 +181,9 @@ const JS_EXT_PROBES = [
   "", ".ts", ".tsx", ".d.ts", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
   ".vue", ".svelte", ".astro", ".html", ".htm",
 ];
-const JS_INDEX = ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs", "index.cjs"];
+// `index.d.ts` last, for the same reason: beside an `index.js` the directory
+// keeps resolving to the module that runs.
+const JS_INDEX = ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs", "index.cjs", "index.d.ts"];
 const JS_TS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
 // SFC/HTML importers: a .vue/.svelte/.astro/.html/.htm file's <script> block
 // carries ordinary ES imports, so those files resolve through the JS-family

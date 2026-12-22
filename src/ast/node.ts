@@ -146,6 +146,9 @@ export function nameOf(node: TSNode): string | undefined {
 // named child). Returns undefined for a computed/complex callee we can't name.
 export function readName(node: TSNode | null): string | undefined {
   if (!node) return undefined;
+  // PHP's `$callback()` and `$this->$name()`, a shell's `$cmd arg`: a call on
+  // what the variable holds, never on a function that shares its name.
+  if (node.type === "variable_name") return undefined;
   const kids = node.namedChildren;
   if (kids.length === 0) return IDENT_LEAF.test(node.type) ? node.text : undefined;
   // A generic callee names what it applies: C#'s `x.Get<Widget>()` calls Get,
@@ -156,9 +159,10 @@ export function readName(node: TSNode | null): string | undefined {
   // calls the generic function. Any other index (`handlers[key]()`) calls a
   // value no name here says — not the index, as the last-child rule read it.
   if (isGoInstantiation(node)) return readName(node.childForFieldName("operand"));
-  if (node.type === "index_expression" && node.childForFieldName("operand")) return undefined;
-  // C#'s `h?[key]()`, under grammar 0.25 a call on the binding `[key]` alone.
-  if (node.type === "element_binding_expression") return undefined;
+  // The same goes for every grammar's index: `handlers[kind]()`, `this[kind]()`,
+  // Python's `HANDLERS[kind](x)`, C#'s `h?[key]()`. Read by the last-child rule,
+  // they called a function named after the key.
+  if (INDEXED.test(node.type)) return undefined;
   const seg =
     node.childForFieldName("name") ??
     node.childForFieldName("property") ??
@@ -471,7 +475,7 @@ const NEW_NODE = /^(?:new_expression|object_creation_expression|instance_express
 const CAST = /^(?:as_expression|satisfies_expression|cast_expression|type_assertion|type_assertion_expression)$/;
 // An index into something: no name of its own, whatever names it holds.
 const INDEXED =
-  /^(?:subscript(?:_expression)?|index_expression|indexing_expression|element_access_expression|element_reference|array_access|bracket_index_expression|slice_expression)$/;
+  /^(?:subscript(?:_expression)?|index_expression|indexing_expression|element_access_expression|element_reference|array_access|bracket_index_expression|slice_expression|element_binding_expression)$/;
 // Calls, across the grammars, whether or not they carry an `arguments` field.
 const CALL_NODE =
   /^(?:call|call_expression|function_call|function_call_expression|method_invocation|invocation_expression|member_call_expression|scoped_call_expression|nullsafe_member_call_expression|method_call_expression)$/;

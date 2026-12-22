@@ -122,7 +122,10 @@ export const SCHEMA_VERSION = 5;
 // enums, their fields and values as members, `///` docs, and each field typed
 // by another block as a reference site (`calls`) of that block. They were
 // `other` files with no symbols.
-export const EXTRACTOR_VERSION = 24;
+// v25: a callee computed from a key or held by a variable (`this[kind](x)`,
+// `HANDLERS[kind]()`, PHP's `$callback()`, a shell's `$cmd arg`) is no longer
+// recorded as a call to a function named after the key or the variable.
+export const EXTRACTOR_VERSION = 25;
 
 // The receiver of a call made ON something that has no simple name: a literal,
 // a subscript, a parenthesised expression, the result of a constructor. It says

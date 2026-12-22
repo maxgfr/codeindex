@@ -997,3 +997,30 @@ describe("the partial declarations of one C# type", () => {
     ).toEqual([]);
   });
 });
+
+// A callee computed from a key or held by a variable names no declaration:
+// each case declares a function that shares the key's or the variable's name.
+describe("a computed callee calls nothing the source names", () => {
+  const REPOS: Record<string, string> = {
+    "a.ts": "export function kind() {}\nexport class C {\n  run(x: any, h: any, kind: string) {\n    this[kind](x);\n    h[kind](x);\n    h?.[kind](x);\n  }\n}\n",
+    "a.js": "export function kind() {}\nexport function run(h) {\n  h[kind](1);\n}\n",
+    "a.py": "def kind():\n    pass\n\ndef run(h):\n    h[kind](1)\n",
+    "A.cs": "class C {\n  void kind() {}\n  void Run(dynamic h) {\n    h[kind]();\n    h?[kind]();\n  }\n}\n",
+    "a.php": "<?php\nfunction kind() {}\nclass C {\n  function run($kind) {\n    $kind(1);\n    $this->$kind(1);\n  }\n}\n",
+    "a.sh": "kind() {\n  :\n}\nrun() {\n  $kind all\n}\n",
+  };
+  for (const [rel, src] of Object.entries(REPOS)) {
+    it(`records no call and binds no edge in ${rel}`, () => {
+      const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-computed-"));
+      try {
+        writeFileSync(join(dir, rel), src);
+        const local = scanRepo(dir);
+        expect(local.files[0]!.symbols.map((s) => s.name)).toContain("kind");
+        expect((local.files[0]!.calls ?? []).filter((c) => c.name === "kind")).toEqual([]);
+        expect(buildSymbolGraph(local, importPairsFor(local)).edges.filter((e) => e.kind === "calls")).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});
