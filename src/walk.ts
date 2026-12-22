@@ -372,7 +372,7 @@ export interface WalkResult {
   // (node_modules, gitignored trees…) are not counted — their contents were
   // never even listed.
   excluded: number;
-  // The files rejected as over-max-bytes, in walk order: the one exclusion a
+  // The files only the size cap leaves out, in walk order: the one exclusion a
   // query has to name, because the file is source the index cannot see
   // (typescript-go's 1.4 MB checker.go). Absent when there are none.
   oversized?: { rel: string; size: number }[];
@@ -582,7 +582,6 @@ export function walk(root: string, opts: WalkOptions = {}): WalkResult {
       let reason: WalkSkip["reason"] | undefined;
       if (useGitignore && rules.length && isIgnored(rules, rel, false)) reason = "gitignored";
       else if (opts.filter && !opts.filter({ rel, abs, directory: false })) reason = "filter";
-      else if (st.size > maxFileBytes && !opts.includeOversize) reason = "over-max-bytes";
       else if (LOCKFILES.has(name.toLowerCase()) && !opts.includeLockfiles) reason = "lockfile";
       else if ((opts.binaryExtensions ?? BINARY_EXT).has(ext) && !opts.includeBinary) reason = "binary-ext";
       // Whatever the case of the name, like the lockfile and extension tests
@@ -591,7 +590,6 @@ export function walk(root: string, opts: WalkOptions = {}): WalkResult {
       else if (cannotRead(st, abs)) reason = "unreadable";
       if (reason) {
         excluded++;
-        if (reason === "over-max-bytes") oversized.push({ rel: rel.split(sep).join("/"), size: st.size });
         if (reason === "gitignored") skipIgnored(rel, rules, false, st.size);
         else skip(rel, reason, false, st.size);
         continue;
@@ -612,6 +610,16 @@ export function walk(root: string, opts: WalkOptions = {}): WalkResult {
           continue;
         }
         if (!opts.includeFileSymlinks) { skip(rel, "file-symlink"); continue; }
+      }
+      // Size comes after every test of what the file IS: `over-max-bytes` tells
+      // the reader to raise --max-bytes, which would not index a 1.2 MB image, a
+      // large lockfile or an alias. Tested first, it also put them in
+      // `oversized`, whose files a query opens to look for a name.
+      if (st.size > maxFileBytes && !opts.includeOversize) {
+        excluded++;
+        oversized.push({ rel: rel.split(sep).join("/"), size: st.size });
+        skip(rel, "over-max-bytes", false, st.size);
+        continue;
       }
       // The cap is enforced HERE, on kept files, so a flat directory cannot
       // silently overshoot it and `capped` is set exactly when a file was

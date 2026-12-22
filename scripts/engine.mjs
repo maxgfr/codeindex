@@ -1050,14 +1050,12 @@ function walk(root, opts = {}) {
       let reason;
       if (useGitignore && rules.length && isIgnored(rules, rel2, false)) reason = "gitignored";
       else if (opts.filter && !opts.filter({ rel: rel2, abs, directory: false })) reason = "filter";
-      else if (st.size > maxFileBytes && !opts.includeOversize) reason = "over-max-bytes";
       else if (LOCKFILES.has(name2.toLowerCase()) && !opts.includeLockfiles) reason = "lockfile";
       else if ((opts.binaryExtensions ?? BINARY_EXT).has(ext) && !opts.includeBinary) reason = "binary-ext";
       else if (/\.min\.(?:js|css)$/i.test(name2) && !opts.includeMinified) reason = "minified";
       else if (cannotRead(st, abs)) reason = "unreadable";
       if (reason) {
         excluded++;
-        if (reason === "over-max-bytes") oversized.push({ rel: rel2.split(sep).join("/"), size: st.size });
         if (reason === "gitignored") skipIgnored(rel2, rules, false, st.size);
         else skip(rel2, reason, false, st.size);
         continue;
@@ -1076,6 +1074,12 @@ function walk(root, opts = {}) {
           skip(rel2, "file-symlink");
           continue;
         }
+      }
+      if (st.size > maxFileBytes && !opts.includeOversize) {
+        excluded++;
+        oversized.push({ rel: rel2.split(sep).join("/"), size: st.size });
+        skip(rel2, "over-max-bytes", false, st.size);
+        continue;
       }
       if (out2.length >= maxFiles) {
         capped = true;
