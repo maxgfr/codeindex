@@ -12389,14 +12389,23 @@ var init_pool = __esm({
 
 // src/link-targets.ts
 import { existsSync as existsSync4 } from "fs";
-import { join as join5 } from "path";
-function linkTargetExists(root, path, answers) {
+import { isAbsolute as isAbsolute3, join as join5, relative as relative4, sep as sep4 } from "path";
+function linkTargetExists(root, path, answers, outputs) {
   let exists = answers?.get(path);
   if (exists === void 0) {
-    exists = existsSync4(join5(root, path));
+    exists = outputs?.has(path) || existsSync4(join5(root, path));
     answers?.set(path, exists);
   }
   return exists;
+}
+function indexOutputs(root, out2) {
+  const down = relative4(root, out2);
+  const paths = /* @__PURE__ */ new Set();
+  if (down === ".." || down.startsWith(`..${sep4}`) || isAbsolute3(down)) return paths;
+  const segments = down === "" ? [] : down.split(sep4);
+  for (let i2 = 1; i2 <= segments.length; i2++) paths.add(segments.slice(0, i2).join("/"));
+  for (const name2 of ["graph.json", "symbols.json", "cache.json", "freshness.json"]) paths.add([...segments, name2].join("/"));
+  return paths;
 }
 function linkTargetsHold(root, answers) {
   for (const [path, exists] of answers ?? []) if (existsSync4(join5(root, path)) !== exists) return false;
@@ -13286,6 +13295,7 @@ function buildResolveContext(scan2) {
     luaRoots: [...luaRoots].sort(byLen),
     root: scan2.root,
     linkTargets: scan2.linkTargets,
+    outputs: scan2.outputs,
     svelteKitRoots: [...fileSet].filter((rel2) => /(?:^|\/)svelte\.config\.(?:js|ts|mjs|cjs)$/.test(rel2)).map((rel2) => rel2.includes("/") ? posix2.dirname(rel2) : "").sort((a, b) => b.length - a.length || byStr(a, b)),
     elixirModules,
     pyRoots: [...pyRootSet].sort(byLen),
@@ -13334,7 +13344,7 @@ function resolveDocLink(fromRel, spec, ctx) {
   const hit = firstExisting(ctx, decoded === p ? probes(p) : [...probes(p), ...probes(decoded)]);
   if (hit) return { kind: "resolved", target: hit };
   if ([p, decoded].some((q) => !q || ctx.dirSet.has(q))) return { kind: "external" };
-  if (ctx.root && [p, decoded].some((q) => linkTargetExists(ctx.root, q, ctx.linkTargets))) return { kind: "external" };
+  if (ctx.root && [p, decoded].some((q) => linkTargetExists(ctx.root, q, ctx.linkTargets, ctx.outputs))) return { kind: "external" };
   return { kind: "dangling", reason: "missing-target" };
 }
 function resolveJs(fromRel, rawSpec, ctx) {
@@ -15719,7 +15729,7 @@ var init_centrality = __esm({
 });
 
 // src/complexity.ts
-import { isAbsolute as isAbsolute3, join as join12, posix as posix4, relative as relative4, resolve as resolve6 } from "path";
+import { isAbsolute as isAbsolute4, join as join12, posix as posix4, relative as relative5, resolve as resolve6 } from "path";
 function branchRe(family) {
   let re = branchRes.get(family);
   if (!re) {
@@ -16043,9 +16053,9 @@ function importPagerankFor(scan2) {
     const known = new Set(ids);
     const edges = [];
     for (const pair of importPairsFor(scan2)) {
-      let sep9 = pair.indexOf("|");
-      while (sep9 !== -1 && !(known.has(pair.slice(0, sep9)) && known.has(pair.slice(sep9 + 1)))) sep9 = pair.indexOf("|", sep9 + 1);
-      if (sep9 !== -1) edges.push({ from: pair.slice(0, sep9), to: pair.slice(sep9 + 1), kind: "import", weight: 1 });
+      let sep10 = pair.indexOf("|");
+      while (sep10 !== -1 && !(known.has(pair.slice(0, sep10)) && known.has(pair.slice(sep10 + 1)))) sep10 = pair.indexOf("|", sep10 + 1);
+      if (sep10 !== -1) edges.push({ from: pair.slice(0, sep10), to: pair.slice(sep10 + 1), kind: "import", weight: 1 });
     }
     c2.importPagerank = pagerankOf(ids, edges);
   }
@@ -17747,7 +17757,7 @@ var init_edit_spans = __esm({
 
 // src/edit.ts
 import { chmodSync, mkdtempSync as mkdtempSync2, readFileSync as readFileSync9, realpathSync as realpathSync3, renameSync as renameSync2, rmSync as rmSync2, statSync as statSync6, writeFileSync as writeFileSync2 } from "fs";
-import { basename as basename4, dirname as dirname5, extname as extname3, isAbsolute as isAbsolute4, join as join15, posix as posix5, relative as relative5 } from "path";
+import { basename as basename4, dirname as dirname5, extname as extname3, isAbsolute as isAbsolute5, join as join15, posix as posix5, relative as relative6 } from "path";
 function resolveUniqueSymbol(scan2, namePath, file, line2) {
   let matches = findSymbol(scan2, namePath, { maxResults: Infinity });
   const rel2 = file === void 0 ? void 0 : repoRelative(scan2.root, file);
@@ -17785,7 +17795,7 @@ function listed(matches) {
   return matches.length > MAX_LISTED ? `${shown}, \u2026 ${matches.length - MAX_LISTED} more` : shown;
 }
 function repoRelative(root, file) {
-  const rel2 = isAbsolute4(file) ? relative5(root, file) : file;
+  const rel2 = isAbsolute5(file) ? relative6(root, file) : file;
   return posix5.normalize(rel2.replace(/\\/g, "/"));
 }
 function readDocument(abs) {
@@ -19374,7 +19384,7 @@ var init_pipeline = __esm({
 // src/grep.ts
 import { Worker as Worker2, MessageChannel, receiveMessageOnPort } from "worker_threads";
 import { readFileSync as readFileSync11 } from "fs";
-import { isAbsolute as isAbsolute5 } from "path";
+import { isAbsolute as isAbsolute6 } from "path";
 function foreignSyntax(p) {
   let inClass = false;
   for (let i2 = 0; i2 < p.length; i2++) {
@@ -19505,7 +19515,7 @@ function keepFilter(root, opts) {
 function scopeFilter(root, scope) {
   if (!scope) return null;
   const s = normalizeScope(root, scope);
-  if (s === ".." || s.startsWith("../") || isAbsolute5(s)) throw new Error(`--scope is outside the repository: ${scope}`);
+  if (s === ".." || s.startsWith("../") || isAbsolute6(s)) throw new Error(`--scope is outside the repository: ${scope}`);
   if (s === "") return null;
   return compileGlobs([s, `${s}/**`]);
 }
@@ -22672,7 +22682,7 @@ var init_viz = __esm({
 });
 
 // src/delta.ts
-import { isAbsolute as isAbsolute6, posix as posix7, relative as relative6, resolve as resolve9, sep as sep5 } from "path";
+import { isAbsolute as isAbsolute7, posix as posix7, relative as relative7, resolve as resolve9, sep as sep6 } from "path";
 function symbolsInHunks(defs, hunks) {
   const out2 = [];
   const seen = /* @__PURE__ */ new Set();
@@ -22965,8 +22975,8 @@ function computeDelta(graph, symbols, diff, depth = DEFAULT_DELTA_DEPTH) {
   };
 }
 function reviewFilter(repo, indexDir) {
-  const idx = relative6(resolve9(repo), resolve9(repo, indexDir ?? ".codeindex")).split(sep5).join("/");
-  const inIndex = idx && !idx.startsWith("..") && !isAbsolute6(idx) ? (p) => p === idx || p.startsWith(`${idx}/`) : () => false;
+  const idx = relative7(resolve9(repo), resolve9(repo, indexDir ?? ".codeindex")).split(sep6).join("/");
+  const inIndex = idx && !idx.startsWith("..") && !isAbsolute7(idx) ? (p) => p === idx || p.startsWith(`${idx}/`) : () => false;
   const installedSkill = installedSkillFilter(repo);
   return (path, tracked) => {
     if (inIndex(path)) return false;
@@ -23220,9 +23230,9 @@ var init_resolution = __esm({
 });
 
 // src/patharg.ts
-import { isAbsolute as isAbsolute7, posix as posix8, relative as relative7 } from "path";
+import { isAbsolute as isAbsolute8, posix as posix8, relative as relative8 } from "path";
 function fileArgReadings(repo, arg) {
-  const rel2 = posix8.normalize((isAbsolute7(arg) ? relative7(repo, arg) : arg).replace(/\\/g, "/")).replace(/\/+$/, "");
+  const rel2 = posix8.normalize((isAbsolute8(arg) ? relative8(repo, arg) : arg).replace(/\\/g, "/")).replace(/\/+$/, "");
   return rel2 !== arg && rel2 !== "" && rel2 !== "." && rel2 !== ".." && !rel2.startsWith("../") ? [arg, rel2] : [arg];
 }
 function resolveFileArg(repo, arg, known) {
@@ -23362,7 +23372,7 @@ var init_persist = __esm({
 
 // src/mcp/session.ts
 import { realpathSync as realpathSync6, statSync as statSync9 } from "fs";
-import { isAbsolute as isAbsolute8, join as join26, relative as relative8, sep as sep6 } from "path";
+import { isAbsolute as isAbsolute9, join as join26, relative as relative9, sep as sep7 } from "path";
 function scanFingerprint(scan2) {
   return sha1(scan2.files.map((f) => `${f.rel}:${f.hash}`).join("\n"));
 }
@@ -23431,9 +23441,9 @@ function realpathOr(path) {
   }
 }
 function relInside(root, abs) {
-  const rel2 = relative8(root, abs);
-  if (!rel2 || rel2 === ".." || rel2.startsWith(".." + sep6) || isAbsolute8(rel2)) return void 0;
-  return rel2.split(sep6).join("/");
+  const rel2 = relative9(root, abs);
+  if (!rel2 || rel2 === ".." || rel2.startsWith(".." + sep7) || isAbsolute9(rel2)) return void 0;
+  return rel2.split(sep7).join("/");
 }
 function sessionInvalidate(repo, rel2) {
   const prefix = repo + "\0";
@@ -24922,7 +24932,7 @@ __export(mcp_exports, {
   warmGrammarsForWalk: () => warmGrammarsForWalk
 });
 import { readFileSync as readFileSync20, realpathSync as realpathSync7, statSync as statSync12 } from "fs";
-import { basename as basename6, isAbsolute as isAbsolute9, join as join29, relative as relative9, resolve as resolve10, sep as sep7 } from "path";
+import { basename as basename6, isAbsolute as isAbsolute10, join as join29, relative as relative10, resolve as resolve10, sep as sep8 } from "path";
 function isRpcRequest(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const req = value;
@@ -24959,8 +24969,8 @@ function withCoverage(answer, coverage) {
 function indexedFile(scan2, repo, file) {
   const byRel = fileByRelFor(scan2);
   if (byRel.has(file)) return file;
-  const rel2 = relative9(repo, resolve10(repo, file.replaceAll("\\", "/"))).split(sep7).join("/");
-  if (rel2 === ".." || rel2.startsWith("../") || isAbsolute9(rel2)) throw new Error(`\`file\` is outside the repository: ${file}`);
+  const rel2 = relative10(repo, resolve10(repo, file.replaceAll("\\", "/"))).split(sep8).join("/");
+  if (rel2 === ".." || rel2.startsWith("../") || isAbsolute10(rel2)) throw new Error(`\`file\` is outside the repository: ${file}`);
   if (byRel.has(rel2)) return rel2;
   const unseen = notIndexedFile(scan2, repo, file);
   if (unseen) throw new Error(unseen);
@@ -25440,12 +25450,12 @@ async function callTool(name2, args2, repo, progress, walkRepo = async (r) => ({
       const unreadable = new Error(`cannot read rules config ${configPath}`);
       let abs;
       try {
-        abs = realpathSync7(isAbsolute9(configPath) ? configPath : join29(repo, configPath));
+        abs = realpathSync7(isAbsolute10(configPath) ? configPath : join29(repo, configPath));
       } catch {
         throw unreadable;
       }
       const root = realpathSync7(repo);
-      if (!abs.startsWith(root.endsWith(sep7) ? root : root + sep7)) {
+      if (!abs.startsWith(root.endsWith(sep8) ? root : root + sep8)) {
         throw new Error(`rules config must be a file inside the repository: ${configPath}`);
       }
       let text;
@@ -25753,7 +25763,7 @@ __export(rewrite_exports, {
   tokenize: () => tokenize2
 });
 import { existsSync as existsSync12, readFileSync as readFileSync21 } from "fs";
-import { dirname as dirname8, join as join30, relative as relative10, resolve as resolve11, sep as sep8 } from "path";
+import { dirname as dirname8, join as join30, relative as relative11, resolve as resolve11, sep as sep9 } from "path";
 function lex(line2) {
   const out2 = [];
   let cur = "";
@@ -26444,8 +26454,8 @@ var init_rewrite = __esm({
       word: "A-Za-z0-9_"
     };
     within = (path, dir) => {
-      const r = relative10(dir, path);
-      return r === "" || r !== ".." && !r.startsWith(`..${sep8}`) && !r.startsWith("/");
+      const r = relative11(dir, path);
+      return r === "" || r !== ".." && !r.startsWith(`..${sep9}`) && !r.startsWith("/");
     };
   }
 });
@@ -26766,7 +26776,7 @@ init_types();
 init_util();
 import { createHash as createHash2 } from "crypto";
 import { existsSync as existsSync6, mkdirSync, mkdtempSync, readFileSync as readFileSync8, renameSync, rmSync, writeFileSync } from "fs";
-import { dirname as dirname4, join as join9, resolve as resolve5, sep as sep4 } from "path";
+import { dirname as dirname4, join as join9, resolve as resolve5, sep as sep5 } from "path";
 import { gunzipSync } from "zlib";
 var DEFAULT_GRAMMARS_URL = `https://github.com/maxgfr/codeindex/releases/download/v${ENGINE_VERSION}/grammars-${ENGINE_VERSION}.tar.gz`;
 var GRAMMARS_CHECKSUM_TIMEOUT_MS = 3e4;
@@ -26848,7 +26858,7 @@ function extractTarInto(rawTar, destDir) {
     const rel2 = safeRelPath(entry2.name);
     if (rel2 === null) throw new Error(`refusing unsafe tar entry: ${entry2.name}`);
     const dest = resolve5(destDir, rel2);
-    if (dest !== root && !dest.startsWith(root + sep4)) {
+    if (dest !== root && !dest.startsWith(root + sep5)) {
       throw new Error(`tar entry escapes destination: ${entry2.name}`);
     }
     mkdirSync(dirname4(dest), { recursive: true });
@@ -27581,7 +27591,7 @@ init_types();
 init_types();
 init_loader();
 import { existsSync as existsSync13, lstatSync as lstatSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync22, renameSync as renameSync5, rmSync as rmSync6, statSync as statSync13, writeFileSync as writeFileSync6 } from "fs";
-import { isAbsolute as isAbsolute10, join as join31, resolve as resolve12 } from "path";
+import { isAbsolute as isAbsolute11, join as join31, resolve as resolve12 } from "path";
 init_pipeline();
 init_hash();
 init_graph_json();
@@ -28294,7 +28304,7 @@ function warnPathFlags(flags2) {
   }
   if (flags2.scope === void 0) return;
   const scope = normalizeScope(flags2.repo, flags2.scope);
-  if (scope === ".." || scope.startsWith("../") || isAbsolute10(scope)) {
+  if (scope === ".." || scope.startsWith("../") || isAbsolute11(scope)) {
     process.stderr.write(`codeindex: warning: --scope ${flags2.scope} is outside --repo ${flags2.repo} \u2014 nothing matches
 `);
   } else if (scope && !/[*?[]/.test(scope) && !existsSync13(join31(flags2.repo, scope))) {
@@ -28706,6 +28716,7 @@ ${HELP}`);
 `
       );
     } else {
+      scan2.outputs = indexOutputs(flags2.repo, outDir);
       const { graph, symbols, notes } = buildArtifactsFromScan(scan2);
       for (const n of notes ?? []) process.stderr.write(`codeindex: note: ${n}
 `);

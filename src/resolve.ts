@@ -131,6 +131,7 @@ export interface ResolveContext {
   // (an image, a binary): absent in a hand-built context.
   root?: string;
   linkTargets?: LinkTargets; // the scan's record of what the disk answered there
+  outputs?: ReadonlySet<string>; // see RepoScan.outputs
   elixirModules?: Map<string, string>; // defmodule name -> the byStr-first file declaring it
   warnings: string[]; // build-time config issues (e.g. an unparseable tsconfig)
   // Memo of JS/TS resolutions keyed by "<importing dir>\0<spec>" — resolveJs is
@@ -962,6 +963,7 @@ export function buildResolveContext(scan: RepoScan): ResolveContext {
     luaRoots: [...luaRoots].sort(byLen),
     root: scan.root,
     linkTargets: scan.linkTargets,
+    outputs: scan.outputs,
     svelteKitRoots: [...fileSet]
       .filter((rel) => /(?:^|\/)svelte\.config\.(?:js|ts|mjs|cjs)$/.test(rel))
       .map((rel) => (rel.includes("/") ? posix.dirname(rel) : ""))
@@ -1026,7 +1028,7 @@ export function resolveDocLink(fromRel: string, spec: string, ctx: ResolveContex
   // Nor to a file that exists but is not indexed — an image, a PDF, a file the
   // walk skips: no node to link to, and nothing broken. Every `![…](x.png)`
   // of a README read as a missing target.
-  if (ctx.root && [p, decoded].some((q) => linkTargetExists(ctx.root!, q, ctx.linkTargets))) return { kind: "external" };
+  if (ctx.root && [p, decoded].some((q) => linkTargetExists(ctx.root!, q, ctx.linkTargets, ctx.outputs))) return { kind: "external" };
   return { kind: "dangling", reason: "missing-target" };
 }
 

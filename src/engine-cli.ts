@@ -37,7 +37,7 @@ import {
 } from "./preload.js";
 import { indexStatus } from "./status.js";
 import { freshArtifacts, proveFresh, renderFreshness, FRESHNESS_FILE, type FreshnessScanOptions } from "./freshness.js";
-import { renderLinkTargets } from "./link-targets.js";
+import { indexOutputs, renderLinkTargets } from "./link-targets.js";
 import { classify } from "./classify.js";
 import { compatibleEntries, extractionProfile, sameExtractionProfile, sameGrammarStamps } from "./cache.js";
 import { walk, type WalkResult } from "./walk.js";
@@ -1506,6 +1506,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
         `codeindex: ${scan.files.length} files → ${outDir}/graph.json + symbols.json${scan.capped ? " (capped)" : ""} (unchanged at a new commit — graph.json restamped, symbols.json reused)\n`,
       );
     } else {
+      scan.outputs = indexOutputs(flags.repo, outDir);
       const { graph, symbols, notes } = buildArtifactsFromScan(scan);
       for (const n of notes ?? []) process.stderr.write(`codeindex: note: ${n}\n`);
       const graphJson = renderGraphJson(graph);

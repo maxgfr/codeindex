@@ -6,7 +6,7 @@
 // what was built from them asks the disk again: the artifacts stand only while
 // every answer does.
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { byStr } from "./sort.js";
 
 // Repo-relative path → whether something is there.
@@ -20,13 +20,29 @@ export interface PersistedLinkTargets {
 }
 
 // Asked once per path, so everything derived from one scan sees one answer.
-export function linkTargetExists(root: string, path: string, answers: LinkTargets | undefined): boolean {
+// `outputs` are there whatever the disk says: see indexOutputs.
+export function linkTargetExists(root: string, path: string, answers: LinkTargets | undefined, outputs?: ReadonlySet<string>): boolean {
   let exists = answers?.get(path);
   if (exists === undefined) {
-    exists = existsSync(join(root, path));
+    exists = outputs?.has(path) || existsSync(join(root, path));
     answers?.set(path, exists);
   }
   return exists;
+}
+
+// What an `index` into `out` is about to write, and the directories down to it,
+// repo-relative. A README that links to `.codeindex/graph.json` was answered
+// "absent" by the very run that then created it: the index was stale as soon as
+// it was written, until a second run. Only the files every run writes:
+// embeddings.bin needs a model.
+export function indexOutputs(root: string, out: string): ReadonlySet<string> {
+  const down = relative(root, out);
+  const paths = new Set<string>();
+  if (down === ".." || down.startsWith(`..${sep}`) || isAbsolute(down)) return paths; // outside the repo
+  const segments = down === "" ? [] : down.split(sep);
+  for (let i = 1; i <= segments.length; i++) paths.add(segments.slice(0, i).join("/"));
+  for (const name of ["graph.json", "symbols.json", "cache.json", "freshness.json"]) paths.add([...segments, name].join("/"));
+  return paths;
 }
 
 export function linkTargetsHold(root: string, answers: ReadonlyMap<string, boolean> | undefined): boolean {

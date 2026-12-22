@@ -40,6 +40,8 @@ export interface RepoScan {
   // among `files` (see link-targets.ts). Empty after the scan: filled as links
   // are resolved. Absent in a hand-built scan.
   linkTargets?: LinkTargets;
+  // The files this run is about to write, which such a link finds present.
+  outputs?: ReadonlySet<string>;
   // Change-tracking flags. DERIVED ONLY — they never influence records or
   // ordering, so artifacts stay byte-identical whether or not anyone reads them.
   //

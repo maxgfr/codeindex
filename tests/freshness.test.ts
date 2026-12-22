@@ -136,6 +136,37 @@ describe("freshness.json", { timeout: 60_000 }, () => {
   });
 });
 
+// A value one side writes and the other refuses costs a rebuild on every run,
+// in silence: whatever a repository holds, its index must read back.
+describe("an index of unusual files", { timeout: 60_000 }, () => {
+  it("is read back whole from cache.json and freshness.json, and is fresh", () => {
+    const repo = freshRepo();
+    const odd: Record<string, string> = {
+      ["__proto__"]: "x", "constructor.md": "# c\n", "a b/é ü.ts": "export const x = 1;\n", "back\\slash.md": "# b\n", "new\nline.ts": "export function f() {}\n",
+      "...md": "# dots\n", "..hidden.md": "# hidden\n", "%2Fa.md": "# percent\n", "0": "zero", "10.json": "{}\n", "empty.ts": "", "empty.md": "",
+      "crlf.md": "# t\r\n\r\n[a](b)\r\n", "cr.ts": "export const a = 1;\rexport const b = 2;\r", "nul.ts": "export const n = '\0';\n",
+      "cut.md": `# ${"\u{1F600}".repeat(400)}\n\n${"\u{1F600}".repeat(4000)}\n`, "Makefile": "all:\n\techo\n", "x.c": "#define A 1\n#define B(x) x\n",
+    };
+    for (const [rel, text] of Object.entries(odd)) {
+      mkdirSync(join(repo, rel, ".."), { recursive: true });
+      writeFileSync(join(repo, rel), text);
+    }
+    utimesSync(join(repo, "empty.md"), -86_400.5, -86_400.5); // before 1970
+    utimesSync(join(repo, "empty.ts"), 0, 0);
+    for (const flags of [[], ["--no-ast"], ["--max-calls", "1"], ["--max-calls", "9007199254740993"]]) {
+      index(repo, ...flags);
+      const persisted = readPersistedIndex(repo);
+      const fresh = readFreshness(repo);
+      expect(persisted?.cacheMap.has("__proto__"), String(flags)).toBe(true);
+      expect(fresh?.files.size).toBe(persisted!.cacheMap.size);
+      expect(fresh?.meta).toEqual({ ...persisted!.meta, embed: undefined });
+      expect(persisted!.meta.extraction).toBeDefined();
+      expect(JSON.parse(read(repo, "status", ...flags)), String(flags)).toMatchObject({ artifactsFresh: true, stale: [] });
+      expect(index(repo, ...flags)).toContain("(unchanged — artifacts reused)");
+    }
+  });
+});
+
 describe("index with nothing to write", { timeout: 60_000 }, () => {
   it("is decided from freshness.json, without parsing cache.json", () => {
     const repo = freshRepo();
@@ -276,6 +307,21 @@ describe("a file outside the index that a document links to", { timeout: 60_000 
     index(repo);
     expect(stale(repo)).toEqual([]);
     expect(index(repo)).toContain("(unchanged — artifacts reused)");
+  });
+
+  it.each([
+    [".codeindex", ".codeindex", ".codeindex/", ".codeindex/graph.json", ".codeindex/cache.json", ".codeindex/freshness.json", ".codeindex/embeddings.bin"],
+    ["docs/idx", "docs", "docs/idx/symbols.json", "docs/idx/embeddings.bin"],
+    [".", "graph.json", "freshness.json", "embeddings.bin"],
+  ])("leaves the index fresh when it is the index itself (--out %s)", (out, ...links) => {
+    const repo = linkedRepo();
+    writeFileSync(join(repo, "LINKS.md"), `# Links\n\n${links.map((l) => `[l](${l})`).join("\n\n")}\n`);
+    const again = (): string => cli(["index", "--repo", repo, "--out", join(repo, out)]).stderr;
+    const status = (): { stale: string[] } => JSON.parse(read(repo, "status", "--index", out)) as { stale: string[] };
+    again();
+    expect(status().stale).toEqual([]);
+    expect(dangling(JSON.parse(readFileSync(join(repo, out, "graph.json"), "utf8")) as Graph)).toEqual(links.filter((l) => l.endsWith("embeddings.bin")));
+    expect(again()).toContain("(unchanged — artifacts reused)");
   });
 
   it("is asked for again by a session, whether it built the graph or read it", () => {

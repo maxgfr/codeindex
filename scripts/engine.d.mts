@@ -297,6 +297,7 @@ interface RepoScan {
         size: number;
     }[];
     linkTargets?: LinkTargets;
+    outputs?: ReadonlySet<string>;
     contentUnchanged: boolean;
     cacheDirty: boolean;
 }
@@ -762,6 +763,7 @@ interface ResolveContext {
     svelteKitRoots?: string[];
     root?: string;
     linkTargets?: LinkTargets;
+    outputs?: ReadonlySet<string>;
     elixirModules?: Map<string, string>;
     warnings: string[];
     jsMemo?: Map<string, Resolution>;
