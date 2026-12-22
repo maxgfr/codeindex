@@ -1,6 +1,6 @@
 // freshness.json: what proving the persisted artifacts fresh needs from
 // cache.json — each file's (hash, size, mtime), the artifact shas, the
-// versions and the extraction profile — without the records.
+// versions, the extraction profile and the link targets — without the records.
 //
 // The records are what a scan reuses, and nearly all of cache.json's bytes: on
 // typescript-go it is 142MB, 2.3s to JSON.parse plus a second of GC. `graph`,
@@ -21,6 +21,7 @@ import { classify } from "./classify.js";
 import { indexDirPath, persistedArtifacts, untrustedMtime, INDEX_DIR, type PersistedArtifacts, type PersistedMeta } from "./preload.js";
 import { keptWalkedFiles, type RepoScan, type ScanOptions } from "./scan.js";
 import { readText, type WalkedFile } from "./walk.js";
+import { parseLinkTargets, renderLinkTargets } from "./link-targets.js";
 import { headCommit } from "./git.js";
 import { sha1 } from "./hash.js";
 
@@ -89,7 +90,7 @@ export const contentUnchanged = (d: TreeDrift): boolean => !(d.added || d.delete
 
 export function renderFreshness(
   scan: RepoScan,
-  meta: Pick<PersistedMeta, "graphSha1" | "symbolsSha1" | "embed">,
+  meta: Pick<PersistedMeta, "graphSha1" | "symbolsSha1" | "embed" | "linkTargets">,
   extraction: ExtractionProfile,
   cache: { size: number; mtimeMs: number },
 ): string {
@@ -106,6 +107,7 @@ export function renderFreshness(
       symbolsSha1: meta.symbolsSha1,
       embed: meta.embed,
       extraction,
+      linkTargets: renderLinkTargets(meta.linkTargets),
       cache,
       files,
     }) + "\n"
@@ -158,6 +160,7 @@ export function readFreshness(repo: string, indexDir: string = INDEX_DIR): Fresh
         sha1: str(embed.sha1),
       },
       extraction: parseExtractionProfile(value.extraction),
+      linkTargets: parseLinkTargets(value.linkTargets),
     },
     cache: cacheStat,
     files,

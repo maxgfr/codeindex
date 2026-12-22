@@ -538,7 +538,10 @@ usable (or why not: `absent`, `unreadable`, `corrupt`, or written for another
 (`unchanged`, `touched`, `modified`, `added`, `deleted`, and `reextract` for
 records built under another `--no-ast`/`--max-calls` setting or grammar set),
 and `artifactsFresh` with the reasons it is false (`engine-version`,
-`extraction`, `files`, `graph.json`, `symbols.json`). It judges the index under
+`extraction`, `files`, `linked-files`, `graph.json`, `symbols.json`).
+`linked-files` is a file the index does not hold, an image for example, that a
+document links to and that appeared or went since: the link is dangling or not
+according to it. It judges the index under
 the flags it is given, as a read command would. `--check` exits 1 unless the
 artifacts are fresh: a CI gate for a committed index. A moved HEAD alone is not
 stale, since an index committed to the repo never matches the commit that

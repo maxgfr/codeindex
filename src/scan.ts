@@ -7,6 +7,7 @@ import { classify, MARKDOWN_EXT } from "./classify.js";
 import { extToLang } from "./lang/registry.js";
 import { compileDirExcludes, compileDirGlobs, compileGlobs } from "./glob.js";
 import { byKey } from "./sort.js";
+import type { LinkTargets } from "./link-targets.js";
 import { extractMarkdown } from "./extract/markdown.js";
 import { extractRst } from "./extract/rst.js";
 import { extractCode } from "./extract/code.js";
@@ -35,6 +36,10 @@ export interface RepoScan {
   // The files left out for size (WalkResult.oversized), which queries name when
   // their answer may lie there. Absent when there are none.
   oversized?: { rel: string; size: number }[];
+  // What the disk answered about files that documents link to and that are not
+  // among `files` (see link-targets.ts). Empty after the scan: filled as links
+  // are resolved. Absent in a hand-built scan.
+  linkTargets?: LinkTargets;
   // Change-tracking flags. DERIVED ONLY — they never influence records or
   // ordering, so artifacts stay byte-identical whether or not anyone reads them.
   //
@@ -639,6 +644,7 @@ export function scanRepo(root: string, opts: ScanOptions = {}): RepoScan {
     capped: step.value.capped,
     excluded: step.value.excluded,
     ...(step.value.oversized ? { oversized: step.value.oversized } : {}),
+    linkTargets: new Map(),
     contentUnchanged: allReused,
     cacheDirty,
   };

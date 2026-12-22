@@ -281,6 +281,8 @@ declare function walk(root: string, opts?: WalkOptions): WalkResult;
 /** Compatibility reader; use readTextEx when empty, binary and unreadable differ. */
 declare function readText(abs: string): string;
 
+type LinkTargets = Map<string, boolean>;
+
 interface RepoScan {
     root: string;
     commit?: string;
@@ -294,6 +296,7 @@ interface RepoScan {
         rel: string;
         size: number;
     }[];
+    linkTargets?: LinkTargets;
     contentUnchanged: boolean;
     cacheDirty: boolean;
 }
@@ -434,6 +437,7 @@ interface PersistedMeta {
         sha1?: string;
     };
     extraction?: ExtractionProfile;
+    linkTargets?: LinkTargets;
 }
 declare function toCacheMap(scan: RepoScan): PersistedCacheMap;
 type UnusableIndex = "absent" | "unreadable" | "corrupt" | "schema" | "extractor";
@@ -458,7 +462,7 @@ interface TreeDrift {
     reextract: number;
 }
 
-type IndexStaleness = UnusableIndex | "engine-version" | "extraction" | "files" | "graph.json" | "symbols.json";
+type IndexStaleness = UnusableIndex | "engine-version" | "extraction" | "files" | "linked-files" | "graph.json" | "symbols.json";
 interface IndexStatus {
     indexDir: string;
     present: boolean;
@@ -757,6 +761,7 @@ interface ResolveContext {
     luaRoots?: string[];
     svelteKitRoots?: string[];
     root?: string;
+    linkTargets?: LinkTargets;
     elixirModules?: Map<string, string>;
     warnings: string[];
     jsMemo?: Map<string, Resolution>;

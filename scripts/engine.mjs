@@ -11969,6 +11969,7 @@ function scanRepo(root, opts = {}) {
     capped: step.value.capped,
     excluded: step.value.excluded,
     ...step.value.oversized ? { oversized: step.value.oversized } : {},
+    linkTargets: /* @__PURE__ */ new Map(),
     contentUnchanged: allReused,
     cacheDirty
   };
@@ -12386,9 +12387,42 @@ var init_pool = __esm({
   }
 });
 
+// src/link-targets.ts
+import { existsSync as existsSync4 } from "fs";
+import { join as join5 } from "path";
+function linkTargetExists(root, path, answers) {
+  let exists = answers?.get(path);
+  if (exists === void 0) {
+    exists = existsSync4(join5(root, path));
+    answers?.set(path, exists);
+  }
+  return exists;
+}
+function linkTargetsHold(root, answers) {
+  for (const [path, exists] of answers ?? []) if (existsSync4(join5(root, path)) !== exists) return false;
+  return true;
+}
+function renderLinkTargets(answers) {
+  if (!answers) return void 0;
+  const paths = [...answers.keys()].sort(byStr);
+  return { present: paths.filter((p) => answers.get(p)), absent: paths.filter((p) => !answers.get(p)) };
+}
+function parseLinkTargets(value) {
+  const { present, absent } = value ?? {};
+  const isPaths = (v) => Array.isArray(v) && v.every((p) => typeof p === "string" && p !== "" && !p.startsWith("/") && !p.split("/").includes(".."));
+  if (!isPaths(present) || !isPaths(absent)) return void 0;
+  return new Map([...present.map((p) => [p, true]), ...absent.map((p) => [p, false])]);
+}
+var init_link_targets = __esm({
+  "src/link-targets.ts"() {
+    "use strict";
+    init_sort();
+  }
+});
+
 // src/preload.ts
 import { readFileSync as readFileSync5, statSync as statSync4 } from "fs";
-import { join as join5, resolve as resolve4 } from "path";
+import { join as join6, resolve as resolve4 } from "path";
 function indexDirPath(repo, indexDir = INDEX_DIR) {
   return resolve4(repo, indexDir);
 }
@@ -12415,7 +12449,7 @@ function inspectPersistedIndex(repo, indexDir = INDEX_DIR) {
   let text;
   let written;
   try {
-    const path = join5(indexDirPath(repo, indexDir), "cache.json");
+    const path = join6(indexDirPath(repo, indexDir), "cache.json");
     text = readFileSync5(path, "utf8");
     written = statSync4(path).mtimeMs;
   } catch (e) {
@@ -12449,7 +12483,8 @@ function inspectPersistedIndex(repo, indexDir = INDEX_DIR) {
       graphSha1: parsed2.graphSha1,
       symbolsSha1: parsed2.symbolsSha1,
       embed: parsed2.embed,
-      extraction: parseExtractionProfile(parsed2.extraction)
+      extraction: parseExtractionProfile(parsed2.extraction),
+      linkTargets: parseLinkTargets(parsed2.linkTargets)
     }
   };
 }
@@ -12457,7 +12492,7 @@ function verifiedBytes(dir, name2, sha2) {
   if (sha2 === void 0) return void 0;
   let bytes;
   try {
-    bytes = readFileSync5(join5(dir, `${name2}.json`));
+    bytes = readFileSync5(join6(dir, `${name2}.json`));
   } catch {
     return void 0;
   }
@@ -12478,7 +12513,7 @@ function restamped(graph, commit) {
   return { schemaVersion, version, commit, ...rest };
 }
 function persistedArtifacts(repo, scan2, meta, indexDir = INDEX_DIR) {
-  if (!scan2.contentUnchanged || meta.engineVersion !== ENGINE_VERSION || meta.graphSha1 === void 0 || meta.symbolsSha1 === void 0) {
+  if (!scan2.contentUnchanged || meta.engineVersion !== ENGINE_VERSION || meta.graphSha1 === void 0 || meta.symbolsSha1 === void 0 || !meta.linkTargets || !linkTargetsHold(repo, meta.linkTargets)) {
     return void 0;
   }
   const dir = indexDirPath(repo, indexDir);
@@ -12500,6 +12535,10 @@ function bothArtifacts(scan2, onDisk) {
   const symbols = graph ? onDisk?.symbols() : void 0;
   return graph && symbols ? { scan: scan2, graph, symbols } : void 0;
 }
+function adoptLinkTargets(scan2, meta) {
+  const answers = scan2.linkTargets ??= /* @__PURE__ */ new Map();
+  for (const [path, exists] of meta.linkTargets) answers.set(path, exists);
+}
 function preloadSession(repo, opts, indexDir = INDEX_DIR) {
   const persisted = readPersistedIndex(repo, indexDir);
   if (!persisted) return void 0;
@@ -12508,7 +12547,9 @@ function preloadSession(repo, opts, indexDir = INDEX_DIR) {
     ast: grammarReady
   });
   const scan2 = scanRepo(repo, { ...opts, cache });
-  return { scan: scan2, cacheMap: toCacheMap(scan2), arts: preloadArtifacts(repo, scan2, persisted.meta, indexDir) };
+  const arts = preloadArtifacts(repo, scan2, persisted.meta, indexDir);
+  if (arts) adoptLinkTargets(scan2, persisted.meta);
+  return { scan: scan2, cacheMap: toCacheMap(scan2), arts };
 }
 async function preloadSessionLazy(repo, opts, warm, indexDir = INDEX_DIR) {
   const persisted = readPersistedIndex(repo, indexDir);
@@ -12525,6 +12566,7 @@ async function preloadSessionLazy(repo, opts, warm, indexDir = INDEX_DIR) {
   }
   const scan2 = await scanRepoParallel(repo, { ...scanOpts, workers, cache, precomputedWalk: walked });
   const onDisk = persistedArtifacts(repo, scan2, persisted.meta, indexDir);
+  if (onDisk) adoptLinkTargets(scan2, persisted.meta);
   let artifactsTried = false;
   let artifacts;
   return {
@@ -12552,13 +12594,14 @@ var init_preload = __esm({
     init_hash();
     init_walk();
     init_classify();
+    init_link_targets();
     INDEX_DIR = ".codeindex";
   }
 });
 
 // src/freshness.ts
 import { readFileSync as readFileSync6, statSync as statSync5 } from "fs";
-import { join as join6 } from "path";
+import { join as join7 } from "path";
 function predictedAst(ast) {
   if (ast === false) return () => false;
   const resolvable = resolvableGrammarKeys();
@@ -12589,6 +12632,7 @@ function renderFreshness(scan2, meta, extraction, cache) {
     symbolsSha1: meta.symbolsSha1,
     embed: meta.embed,
     extraction,
+    linkTargets: renderLinkTargets(meta.linkTargets),
     cache,
     files
   }) + "\n";
@@ -12598,8 +12642,8 @@ function readFreshness(repo, indexDir = INDEX_DIR) {
   let value;
   let cacheStat;
   try {
-    value = JSON.parse(readFileSync6(join6(dir, FRESHNESS_FILE), "utf8"));
-    const { size, mtimeMs } = statSync5(join6(dir, "cache.json"));
+    value = JSON.parse(readFileSync6(join7(dir, FRESHNESS_FILE), "utf8"));
+    const { size, mtimeMs } = statSync5(join7(dir, "cache.json"));
     cacheStat = { size, mtimeMs };
   } catch {
     return void 0;
@@ -12630,7 +12674,8 @@ function readFreshness(repo, indexDir = INDEX_DIR) {
         modelId: str2(embed.modelId),
         sha1: str2(embed.sha1)
       },
-      extraction: parseExtractionProfile(value.extraction)
+      extraction: parseExtractionProfile(value.extraction),
+      linkTargets: parseLinkTargets(value.linkTargets)
     },
     cache: cacheStat,
     files
@@ -12662,6 +12707,7 @@ var init_freshness = __esm({
     init_preload();
     init_scan();
     init_walk();
+    init_link_targets();
     init_git();
     init_hash();
     FRESHNESS_FILE = "freshness.json";
@@ -12701,6 +12747,7 @@ function indexStatus(repo, opts = {}, indexDir = INDEX_DIR) {
   if (meta.engineVersion !== ENGINE_VERSION) stale.push("engine-version");
   if (files.reextract) stale.push("extraction");
   if (files.added || files.deleted || files.modified) stale.push("files");
+  if (!meta.linkTargets || !linkTargetsHold(repo, meta.linkTargets)) stale.push("linked-files");
   if (!verifiedBytes(dir, "graph", meta.graphSha1)) stale.push("graph.json");
   if (!verifiedBytes(dir, "symbols", meta.symbolsSha1)) stale.push("symbols.json");
   return {
@@ -12723,14 +12770,14 @@ var init_status = __esm({
     init_preload();
     init_scan();
     init_git();
+    init_link_targets();
     init_freshness();
   }
 });
 
 // src/resolve.ts
-import { existsSync as existsSync6 } from "fs";
 import { posix as posix2 } from "path";
-import { join as join9 } from "path";
+import { join as join10 } from "path";
 function filesInDir(ctx, dir, ext) {
   const memo = ctx.dirFilesMemo ??= /* @__PURE__ */ new Map();
   const key = ext + "\0" + dir;
@@ -12846,7 +12893,7 @@ function readTsConfig(root, fileSet, rel2, warnings, seen, packages) {
   }
 }
 function readTsConfigOnce(root, fileSet, rel2, warnings, seen, packages) {
-  const cfg = tolerantJsonParse(readText(join9(root, rel2)));
+  const cfg = tolerantJsonParse(readText(join10(root, rel2)));
   if (cfg === void 0) {
     warnings.push(`unparseable ${rel2} \u2014 its path aliases were ignored`);
     return void 0;
@@ -13024,7 +13071,7 @@ function buildRustCrates(root, fileSet) {
   const manifests = [];
   const rels = [...fileSet].filter((rel2) => rel2 === "Cargo.toml" || rel2.endsWith("/Cargo.toml"));
   for (const rel2 of rels.sort(byStr)) {
-    manifests.push(parseCargoManifest(readText(join9(root, rel2)), rel2.includes("/") ? posix2.dirname(rel2) : ""));
+    manifests.push(parseCargoManifest(readText(join10(root, rel2)), rel2.includes("/") ? posix2.dirname(rel2) : ""));
   }
   const packages = manifests.filter((m) => m.packageName !== void 0);
   const byDir = new Map(packages.map((m) => [m.dir, m]));
@@ -13080,7 +13127,7 @@ function buildResolveContext(scan2) {
   const packageScopes = [];
   for (const rel2 of fileSet) {
     if (rel2 !== "package.json" && !rel2.endsWith("/package.json")) continue;
-    const pkg = tolerantJsonParse(readText(join9(scan2.root, rel2)));
+    const pkg = tolerantJsonParse(readText(join10(scan2.root, rel2)));
     if (pkg === void 0) {
       pkgWarnings.push(`unparseable ${rel2} \u2014 skipped for workspace resolution`);
       continue;
@@ -13133,7 +13180,7 @@ function buildResolveContext(scan2) {
   const goModules = [];
   for (const rel2 of fileSet) {
     if (rel2 !== "go.mod" && !rel2.endsWith("/go.mod")) continue;
-    const text = readText(join9(scan2.root, rel2));
+    const text = readText(join10(scan2.root, rel2));
     const m = /^\s*module\s+(\S+)/m.exec(text);
     if (!m) continue;
     const dir = rel2.includes("/") ? posix2.dirname(rel2) : "";
@@ -13178,7 +13225,7 @@ function buildResolveContext(scan2) {
   const phpPsr4 = [];
   for (const rel2 of fileSet) {
     if (rel2 !== "composer.json" && !rel2.endsWith("/composer.json")) continue;
-    const composer = tolerantJsonParse(readText(join9(scan2.root, rel2)));
+    const composer = tolerantJsonParse(readText(join10(scan2.root, rel2)));
     if (!composer) {
       warnings.push(`unparseable ${rel2} \u2014 skipped for PHP PSR-4 resolution`);
       continue;
@@ -13207,7 +13254,7 @@ function buildResolveContext(scan2) {
   const dartPackages = /* @__PURE__ */ new Map();
   const pubspecs = [...fileSet].filter((rel2) => rel2 === "pubspec.yaml" || rel2.endsWith("/pubspec.yaml"));
   for (const rel2 of pubspecs.sort(byStr)) {
-    const m = /^name:[ \t]*["']?(\w+)["']?[ \t]*(?:#.*)?$/m.exec(readText(join9(scan2.root, rel2)));
+    const m = /^name:[ \t]*["']?(\w+)["']?[ \t]*(?:#.*)?$/m.exec(readText(join10(scan2.root, rel2)));
     if (m && !dartPackages.has(m[1])) dartPackages.set(m[1], rel2.includes("/") ? posix2.dirname(rel2) : "");
   }
   const luaRoots = /* @__PURE__ */ new Set([""]);
@@ -13238,6 +13285,7 @@ function buildResolveContext(scan2) {
     dartPackages,
     luaRoots: [...luaRoots].sort(byLen),
     root: scan2.root,
+    linkTargets: scan2.linkTargets,
     svelteKitRoots: [...fileSet].filter((rel2) => /(?:^|\/)svelte\.config\.(?:js|ts|mjs|cjs)$/.test(rel2)).map((rel2) => rel2.includes("/") ? posix2.dirname(rel2) : "").sort((a, b) => b.length - a.length || byStr(a, b)),
     elixirModules,
     pyRoots: [...pyRootSet].sort(byLen),
@@ -13284,7 +13332,7 @@ function resolveDocLink(fromRel, spec, ctx) {
   const hit = firstExisting(ctx, decoded === p ? probes(p) : [...probes(p), ...probes(decoded)]);
   if (hit) return { kind: "resolved", target: hit };
   if (!p || ctx.dirSet.has(p)) return { kind: "external" };
-  if (ctx.root && [p, decoded].some((q) => existsSync6(join9(ctx.root, q)))) return { kind: "external" };
+  if (ctx.root && [p, decoded].some((q) => linkTargetExists(ctx.root, q, ctx.linkTargets))) return { kind: "external" };
   return { kind: "dangling", reason: "missing-target" };
 }
 function resolveJs(fromRel, rawSpec, ctx) {
@@ -13755,6 +13803,7 @@ var init_resolve = __esm({
     "use strict";
     init_walk();
     init_sort();
+    init_link_targets();
     ASSET_EXT = /* @__PURE__ */ new Set([
       ".svg",
       ".png",
@@ -14057,7 +14106,7 @@ var init_symref = __esm({
 });
 
 // src/relations.ts
-import { join as join10 } from "path";
+import { join as join11 } from "path";
 function typeDefs(scan2) {
   const defs = /* @__PURE__ */ new Map();
   for (const f of scan2.files) {
@@ -14270,7 +14319,7 @@ function goImplementations(scan2) {
     seen.add(key);
     const own = new Map(methods.get(key) ?? []);
     let known = true;
-    const body2 = readText(join10(scan2.root, iface.file)).split("\n").slice(iface.line, (iface.endLine ?? iface.line) - 1);
+    const body2 = readText(join11(scan2.root, iface.file)).split("\n").slice(iface.line, (iface.endLine ?? iface.line) - 1);
     for (const raw of body2) {
       const line2 = raw.replace(/\/\/.*$/, "").trim();
       if (/[~|]/.test(line2) && !line2.includes("(")) known = false;
@@ -15668,7 +15717,7 @@ var init_centrality = __esm({
 });
 
 // src/complexity.ts
-import { isAbsolute as isAbsolute3, join as join11, posix as posix4, relative as relative4, resolve as resolve6 } from "path";
+import { isAbsolute as isAbsolute3, join as join12, posix as posix4, relative as relative4, resolve as resolve6 } from "path";
 function branchRe(family) {
   let re = branchRes.get(family);
   if (!re) {
@@ -15762,7 +15811,7 @@ function symbolComplexity(scan2, rel2, top = 50) {
     if (f.kind !== "code") continue;
     if (rel2 && f.rel !== rel2) continue;
     if (!f.symbols.length) continue;
-    const lines = codeOnly(readText(join11(scan2.root, f.rel)), f.lang).split("\n");
+    const lines = codeOnly(readText(join12(scan2.root, f.rel)), f.lang).split("\n");
     const spans = f.symbols.filter((s) => s.kind !== "reexport" && s.kind !== "reexport-all").sort((a, b) => a.line - b.line || (b.endLine ?? b.line) - (a.endLine ?? a.line));
     spans.forEach((s, i2) => {
       if (CONTAINER_KINDS.has(s.kind)) return;
@@ -15879,7 +15928,7 @@ var init_complexity = __esm({
 });
 
 // src/derived.ts
-import { join as join12 } from "path";
+import { join as join13 } from "path";
 function cacheFor(scan2) {
   let c2 = caches.get(scan2);
   if (!c2) caches.set(scan2, c2 = {});
@@ -15946,7 +15995,7 @@ function docMentionsFor(scan2) {
     for (const f of scan2.files) {
       if (f.kind !== "doc") continue;
       const retained = scan2.docText.get(f.rel);
-      const content = retained ?? readText(join12(scan2.root, f.rel));
+      const content = retained ?? readText(join13(scan2.root, f.rel));
       if (!content) continue;
       const counts = /* @__PURE__ */ new Map();
       for (const tok of content.split(/[^A-Za-z0-9_]+/)) {
@@ -16011,7 +16060,7 @@ function fileComplexityFor(scan2) {
     const m = /* @__PURE__ */ new Map();
     for (const f of scan2.files) {
       if (f.kind !== "code") continue;
-      m.set(f.rel, complexityOfSource(readText(join12(scan2.root, f.rel)), f.lang));
+      m.set(f.rel, complexityOfSource(readText(join13(scan2.root, f.rel)), f.lang));
     }
     c2.fileComplexity = m;
   }
@@ -17270,7 +17319,7 @@ var init_graph = __esm({
 });
 
 // src/query.ts
-import { join as join13 } from "path";
+import { join as join14 } from "path";
 function* allSymbols(scan2) {
   for (const file of scan2.files) yield* file.symbols;
 }
@@ -17335,7 +17384,7 @@ function findSymbol(scan2, namePath, opts = {}) {
       if (unreadableFiles.has(m.file)) continue;
       let lines = linesByFile.get(m.file);
       if (!lines) {
-        const content = readText(join13(scan2.root, m.file));
+        const content = readText(join14(scan2.root, m.file));
         if (!content) {
           unreadableFiles.add(m.file);
           continue;
@@ -17696,7 +17745,7 @@ var init_edit_spans = __esm({
 
 // src/edit.ts
 import { chmodSync, mkdtempSync as mkdtempSync2, readFileSync as readFileSync9, realpathSync as realpathSync3, renameSync as renameSync2, rmSync as rmSync2, statSync as statSync6, writeFileSync as writeFileSync2 } from "fs";
-import { basename as basename4, dirname as dirname5, extname as extname3, isAbsolute as isAbsolute4, join as join14, posix as posix5, relative as relative5 } from "path";
+import { basename as basename4, dirname as dirname5, extname as extname3, isAbsolute as isAbsolute4, join as join15, posix as posix5, relative as relative5 } from "path";
 function resolveUniqueSymbol(scan2, namePath, file, line2) {
   let matches = findSymbol(scan2, namePath, { maxResults: Infinity });
   const rel2 = file === void 0 ? void 0 : repoRelative(scan2.root, file);
@@ -17798,13 +17847,13 @@ function atomicWrite(abs, content, cleanup = rmSync2, root) {
   const mode = statSync6(target).mode;
   let tempDir;
   try {
-    tempDir = mkdtempSync2(join14(dirname5(target), ".codeindex-edit-"));
+    tempDir = mkdtempSync2(join15(dirname5(target), ".codeindex-edit-"));
   } catch {
     writeFileSync2(target, content);
     chmodSync(target, mode);
     return;
   }
-  const tempFile = join14(tempDir, basename4(target));
+  const tempFile = join15(tempDir, basename4(target));
   try {
     writeFileSync2(tempFile, content);
     chmodSync(tempFile, mode);
@@ -17911,7 +17960,7 @@ function syntaxErrorLines(ext, text) {
 }
 function applyEdit(scan2, namePath, body2, op, file, opts = {}) {
   const sym = resolveUniqueSymbol(scan2, namePath, file, opts.line);
-  const abs = join14(scan2.root, sym.file);
+  const abs = join15(scan2.root, sym.file);
   const doc = readDocument(abs);
   const oldText = doc.text();
   const record2 = fileByRelFor(scan2).get(sym.file);
@@ -17986,7 +18035,7 @@ var init_edit = __esm({
 
 // src/memory.ts
 import { lstatSync as lstatSync3, mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync10, realpathSync as realpathSync4, renameSync as renameSync3, rmSync as rmSync3, statSync as statSync7, writeFileSync as writeFileSync3 } from "fs";
-import { basename as basename5, dirname as dirname6, join as join15 } from "path";
+import { basename as basename5, dirname as dirname6, join as join16 } from "path";
 function sanitize(name2) {
   const clean = name2.replace(/^mem:/, "").replace(/\.md$/, "");
   if (!clean) throw new Error("memory name is empty");
@@ -18002,7 +18051,7 @@ function sanitize(name2) {
 function checkedPath(repo, segments) {
   let path = realpathSync4(repo);
   for (const segment of [...MEMORY_DIR, ...segments]) {
-    path = join15(path, segment);
+    path = join16(path, segment);
     try {
       const st = lstatSync3(path);
       if (st.isSymbolicLink()) throw new Error(`memory path contains a symbolic link: ${path}`);
@@ -18020,7 +18069,7 @@ function writeMemory(repo, name2, content) {
   const path = memoryPath(repo, name2);
   mkdirSync2(dirname6(path), { recursive: true });
   memoryPath(repo, name2);
-  const temp = join15(dirname6(path), `.${basename5(path)}.${process.pid}.tmp`);
+  const temp = join16(dirname6(path), `.${basename5(path)}.${process.pid}.tmp`);
   try {
     writeFileSync3(temp, content.endsWith("\n") ? content : content + "\n", { flag: "wx" });
     renameSync3(temp, path);
@@ -18071,7 +18120,7 @@ function listMemories(repo) {
     }
     for (const e of entries) {
       if (e.isSymbolicLink()) continue;
-      if (e.isDirectory()) walk2(join15(dir, e.name), prefix ? `${prefix}/${e.name}` : e.name);
+      if (e.isDirectory()) walk2(join16(dir, e.name), prefix ? `${prefix}/${e.name}` : e.name);
       else if (e.isFile() && e.name.endsWith(".md")) {
         const name2 = prefix ? `${prefix}/${e.name.slice(0, -3)}` : e.name.slice(0, -3);
         try {
@@ -18096,7 +18145,7 @@ var init_memory = __esm({
 
 // src/workspaces.ts
 import { existsSync as existsSync7, readdirSync as readdirSync3, statSync as statSync8 } from "fs";
-import { join as join16, posix as posix6 } from "path";
+import { join as join17, posix as posix6 } from "path";
 function readJson(path, label, warnings) {
   const raw = readText(path);
   if (!raw) return void 0;
@@ -18149,7 +18198,7 @@ function wsGlobMatcher(pat) {
   return wildcardMatcher(tokens, { dirPrefix: true });
 }
 function probeNodePkg(root, dir, kind, warnings) {
-  const path = join16(root, dir, "package.json");
+  const path = join17(root, dir, "package.json");
   if (!existsSync7(path)) return void 0;
   const manifest = `${dir}/package.json`;
   const pkg = readJson(path, manifest, warnings);
@@ -18163,7 +18212,7 @@ function probeNodePkg(root, dir, kind, warnings) {
   return out2;
 }
 function probeCargo(root, dir) {
-  const path = join16(root, dir, "Cargo.toml");
+  const path = join17(root, dir, "Cargo.toml");
   if (!existsSync7(path)) return void 0;
   const body2 = tomlSectionBody(readText(path), "package");
   const out2 = {
@@ -18177,18 +18226,18 @@ function probeCargo(root, dir) {
   return out2;
 }
 function probeGoMod(root, dir) {
-  const path = join16(root, dir, "go.mod");
+  const path = join17(root, dir, "go.mod");
   if (!existsSync7(path)) return void 0;
   const name2 = readText(path).match(/^module\s+(\S+)/m)?.[1] ?? dir;
   return { name: name2, dir, kind: "go", manifest: `${dir}/go.mod` };
 }
 function probeMaven(root, dir) {
-  const path = join16(root, dir, "pom.xml");
+  const path = join17(root, dir, "pom.xml");
   if (!existsSync7(path)) return void 0;
   return { name: ownArtifactId(readText(path)) ?? dir, dir, kind: "maven", manifest: `${dir}/pom.xml` };
 }
 function probePyproject(root, dir) {
-  const path = join16(root, dir, "pyproject.toml");
+  const path = join17(root, dir, "pyproject.toml");
   if (!existsSync7(path)) return void 0;
   const toml = readText(path);
   const project = tomlSectionBody(toml, "project");
@@ -18204,7 +18253,7 @@ function probePyproject(root, dir) {
   return out2;
 }
 function probeComposer(root, dir, warnings) {
-  const path = join16(root, dir, "composer.json");
+  const path = join17(root, dir, "composer.json");
   if (!existsSync7(path)) return void 0;
   const manifest = `${dir}/composer.json`;
   const pkg = readJson(path, manifest, warnings);
@@ -18218,7 +18267,7 @@ function probeComposer(root, dir, warnings) {
   return out2;
 }
 function probeNxProject(root, dir, warnings) {
-  const path = join16(root, dir, "project.json");
+  const path = join17(root, dir, "project.json");
   if (!existsSync7(path)) return void 0;
   const manifest = `${dir}/project.json`;
   const proj = readJson(path, manifest, warnings);
@@ -18231,7 +18280,7 @@ function probeNxProject(root, dir, warnings) {
 }
 function probeGradle(root, dir) {
   for (const f of ["build.gradle", "build.gradle.kts"]) {
-    if (existsSync7(join16(root, dir, f))) {
+    if (existsSync7(join17(root, dir, f))) {
       return { name: dir, dir, kind: "gradle", manifest: `${dir}/${f}` };
     }
   }
@@ -18266,7 +18315,7 @@ function addPackage(root, dir, found, kind, warnings) {
 }
 function isDirAt(root, rel2) {
   try {
-    return statSync8(join16(root, rel2)).isDirectory();
+    return statSync8(join17(root, rel2)).isDirectory();
   } catch {
     return false;
   }
@@ -18274,7 +18323,7 @@ function isDirAt(root, rel2) {
 function subdirsOf(root, base) {
   let entries;
   try {
-    entries = readdirSync3(base ? join16(root, base) : root, { withFileTypes: true });
+    entries = readdirSync3(base ? join17(root, base) : root, { withFileTypes: true });
   } catch {
     return [];
   }
@@ -18340,14 +18389,14 @@ function npmFamilyPatterns(root, warnings) {
     if (t.startsWith("!")) negations.push(t.slice(1));
     else positives.push({ pattern: t, kind });
   };
-  const pkg = readJson(join16(root, "package.json"), "package.json", warnings);
+  const pkg = readJson(join17(root, "package.json"), "package.json", warnings);
   const ws = pkg?.workspaces;
   if (Array.isArray(ws)) {
     for (const x of ws) if (typeof x === "string") push(x, "npm");
   } else if (ws && typeof ws === "object" && Array.isArray(ws.packages)) {
     for (const x of ws.packages) if (typeof x === "string") push(x, "npm");
   }
-  for (const pattern of pnpmPackagePatterns(readText(join16(root, "pnpm-workspace.yaml")))) push(pattern, "pnpm");
+  for (const pattern of pnpmPackagePatterns(readText(join17(root, "pnpm-workspace.yaml")))) push(pattern, "pnpm");
   return { positives, negations };
 }
 function stripYamlComment(line2) {
@@ -18389,11 +18438,11 @@ function pnpmPackagePatterns(yaml) {
   return out2;
 }
 function fallbackNpmPatterns(root, warnings) {
-  const lerna = readJson(join16(root, "lerna.json"), "lerna.json", warnings);
+  const lerna = readJson(join17(root, "lerna.json"), "lerna.json", warnings);
   if (lerna && Array.isArray(lerna.packages)) {
     return lerna.packages.filter((x) => typeof x === "string").map((pattern) => ({ pattern, kind: "lerna" }));
   }
-  const nx = readJson(join16(root, "nx.json"), "nx.json", warnings);
+  const nx = readJson(join17(root, "nx.json"), "nx.json", warnings);
   if (nx) {
     const layout = nx.workspaceLayout ?? {};
     const appsDir = typeof layout.appsDir === "string" ? layout.appsDir : "apps";
@@ -18403,7 +18452,7 @@ function fallbackNpmPatterns(root, warnings) {
   return [];
 }
 function detectCargoMembers(root, found, warnings) {
-  const toml = readText(join16(root, "Cargo.toml"));
+  const toml = readText(join17(root, "Cargo.toml"));
   if (!toml) return;
   const body2 = tomlSectionBody(toml, "workspace");
   if (!body2) return;
@@ -18420,7 +18469,7 @@ function detectCargoMembers(root, found, warnings) {
 function goModDirs(root, base, depth, out2) {
   let entries;
   try {
-    entries = readdirSync3(base ? join16(root, base) : root, { withFileTypes: true });
+    entries = readdirSync3(base ? join17(root, base) : root, { withFileTypes: true });
   } catch {
     return;
   }
@@ -18430,9 +18479,9 @@ function goModDirs(root, base, depth, out2) {
   for (const name2 of subs) goModDirs(root, base ? `${base}/${name2}` : name2, depth + 1, out2);
 }
 function detectGoWork(root, found, warnings) {
-  const gowork = readText(join16(root, "go.work"));
+  const gowork = readText(join17(root, "go.work"));
   if (!gowork) {
-    if (existsSync7(join16(root, "go.work"))) return;
+    if (existsSync7(join17(root, "go.work"))) return;
     const dirs2 = [];
     goModDirs(root, "", 0, dirs2);
     for (const dir of dirs2) addPackage(root, dir, found, "go", warnings);
@@ -18456,7 +18505,7 @@ function detectMavenModules(root, found, warnings) {
   const visit = (dir, depth) => {
     if (depth > MAX_RECURSE_DEPTH || seen.has(dir)) return;
     seen.add(dir);
-    const pom = readText(join16(root, dir, "pom.xml")).replace(/<!--[\s\S]*?-->/g, "");
+    const pom = readText(join17(root, dir, "pom.xml")).replace(/<!--[\s\S]*?-->/g, "");
     for (const block of pom.matchAll(/<modules>([\s\S]*?)<\/modules>/g)) {
       for (const m of block[1].matchAll(/<module>\s*([^<]+?)\s*<\/module>/g)) {
         const spec = m[1].endsWith(".xml") ? posix6.dirname(m[1]) : m[1];
@@ -18470,7 +18519,7 @@ function detectMavenModules(root, found, warnings) {
   visit("", 0);
 }
 function detectUvMembers(root, found, warnings) {
-  const toml = readText(join16(root, "pyproject.toml"));
+  const toml = readText(join17(root, "pyproject.toml"));
   if (!toml) return;
   const body2 = tomlSectionBody(toml, "tool.uv.workspace");
   if (!body2) return;
@@ -18485,7 +18534,7 @@ function detectUvMembers(root, found, warnings) {
   }
 }
 function detectComposerPathRepos(root, found, warnings) {
-  const composer = readJson(join16(root, "composer.json"), "composer.json", warnings);
+  const composer = readJson(join17(root, "composer.json"), "composer.json", warnings);
   const repos = composer?.repositories;
   if (!Array.isArray(repos)) return;
   for (const r of repos) {
@@ -18496,7 +18545,7 @@ function detectComposerPathRepos(root, found, warnings) {
 }
 function detectGradleIncludes(root, found, warnings) {
   for (const f of ["settings.gradle", "settings.gradle.kts"]) {
-    const text = readText(join16(root, f));
+    const text = readText(join17(root, f));
     if (!text) continue;
     const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
     for (const call2 of code.matchAll(/^[ \t]*include\b[ \t]*(\([^)]*\)|(?:[^\n]*,[ \t]*\r?\n)*[^\n]*)/gm)) {
@@ -18508,7 +18557,7 @@ function detectGradleIncludes(root, found, warnings) {
   }
 }
 function npmEdges(root, pkg, byName, warnings) {
-  const manifest = readJson(join16(root, pkg.dir, "package.json"), `${pkg.dir}/package.json`, warnings);
+  const manifest = readJson(join17(root, pkg.dir, "package.json"), `${pkg.dir}/package.json`, warnings);
   if (!manifest) return [];
   const edges = /* @__PURE__ */ new Set();
   for (const field of ["dependencies", "devDependencies", "peerDependencies"]) {
@@ -18531,7 +18580,7 @@ function normalizeDepPath(fromDir, rel2) {
   return out2.join("/");
 }
 function cargoEdges(root, pkg, byName, byDir) {
-  const toml = readText(join16(root, pkg.dir, "Cargo.toml"));
+  const toml = readText(join17(root, pkg.dir, "Cargo.toml"));
   if (!toml) return [];
   const edges = /* @__PURE__ */ new Set();
   for (const section of ["dependencies", "dev-dependencies", "build-dependencies"]) {
@@ -18555,7 +18604,7 @@ function cargoEdges(root, pkg, byName, byDir) {
   return [...edges];
 }
 function goPkgEdges(root, pkg, byName, byDir) {
-  const gomod = readText(join16(root, pkg.dir, "go.mod"));
+  const gomod = readText(join17(root, pkg.dir, "go.mod"));
   if (!gomod) return [];
   const edges = /* @__PURE__ */ new Set();
   for (const m of gomod.matchAll(/^\s*(?:require\s+)?([^\s/(][^\s]*)\s+v[^\s]+/gm)) {
@@ -18569,7 +18618,7 @@ function goPkgEdges(root, pkg, byName, byDir) {
   return [...edges];
 }
 function mavenEdges(root, pkg, byName) {
-  const pom = readText(join16(root, pkg.dir, "pom.xml"));
+  const pom = readText(join17(root, pkg.dir, "pom.xml"));
   if (!pom) return [];
   const edges = /* @__PURE__ */ new Set();
   for (const m of pom.replace(/<parent>[\s\S]*?<\/parent>/g, "").matchAll(/<dependency>([\s\S]*?)<\/dependency>/g)) {
@@ -18579,7 +18628,7 @@ function mavenEdges(root, pkg, byName) {
   return [...edges];
 }
 function uvEdges(root, pkg, byName) {
-  const toml = readText(join16(root, pkg.dir, "pyproject.toml"));
+  const toml = readText(join17(root, pkg.dir, "pyproject.toml"));
   if (!toml) return [];
   const edges = /* @__PURE__ */ new Set();
   const project = tomlSectionBody(toml, "project");
@@ -18599,7 +18648,7 @@ function uvEdges(root, pkg, byName) {
   return [...edges];
 }
 function composerEdges(root, pkg, byName, warnings) {
-  const manifest = readJson(join16(root, pkg.dir, "composer.json"), `${pkg.dir}/composer.json`, warnings);
+  const manifest = readJson(join17(root, pkg.dir, "composer.json"), `${pkg.dir}/composer.json`, warnings);
   if (!manifest) return [];
   const edges = /* @__PURE__ */ new Set();
   for (const field of ["require", "require-dev"]) {
@@ -18616,7 +18665,7 @@ function gradleAccessor(dir) {
 }
 function gradleEdges(root, pkg, byName, byDir, accessors) {
   for (const f of ["build.gradle", "build.gradle.kts"]) {
-    const text = readText(join16(root, pkg.dir, f));
+    const text = readText(join17(root, pkg.dir, f));
     if (!text) continue;
     const edges = /* @__PURE__ */ new Set();
     for (const m of text.matchAll(/project\s*\(\s*(?:path\s*[:=]\s*)?["']:?([^"']+)["']/g)) {
@@ -18752,7 +18801,7 @@ function ownPomVersion(pom) {
   return stripped.match(/<version>\s*([^<]+?)\s*<\/version>/)?.[1];
 }
 function manifestCoordinates(root, dir, manifest) {
-  const path = join16(root, dir, manifest);
+  const path = join17(root, dir, manifest);
   const text = readText(path);
   if (!text) return void 0;
   const nonEmpty = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
@@ -19781,15 +19830,15 @@ try {
 // src/embed/model.ts
 import { createHash as createHash3 } from "crypto";
 import { existsSync as existsSync8, readFileSync as readFileSync12 } from "fs";
-import { join as join18 } from "path";
+import { join as join19 } from "path";
 function resolveEmbedModelDir(repo) {
   const env = process.env.CODEINDEX_EMBED_DIR;
   const candidates = [];
   if (env) candidates.push(env);
-  if (repo) candidates.push(join18(repo, ".codeindex", DEFAULT_EMBED_DIRNAME));
-  candidates.push(join18(process.cwd(), ".codeindex", DEFAULT_EMBED_DIRNAME));
+  if (repo) candidates.push(join19(repo, ".codeindex", DEFAULT_EMBED_DIRNAME));
+  candidates.push(join19(process.cwd(), ".codeindex", DEFAULT_EMBED_DIRNAME));
   for (const c2 of candidates) {
-    if (existsSync8(join18(c2, "model.json"))) return c2;
+    if (existsSync8(join19(c2, "model.json"))) return c2;
   }
   return void 0;
 }
@@ -19825,7 +19874,7 @@ function parseEmbedModel(raw, source) {
 }
 function loadEmbedModel(dir) {
   if (!dir) return void 0;
-  const path = join18(dir, "model.json");
+  const path = join19(dir, "model.json");
   if (!existsSync8(path)) return void 0;
   let raw;
   try {
@@ -20569,7 +20618,7 @@ var init_coupling = __esm({
 
 // src/onboard.ts
 import { existsSync as existsSync9, readFileSync as readFileSync13 } from "fs";
-import { join as join19, resolve as resolve7 } from "path";
+import { join as join20, resolve as resolve7 } from "path";
 function taglineFromReadme(text) {
   let level = 0;
   let fallback;
@@ -20600,7 +20649,7 @@ function taglineFromReadme(text) {
 }
 function tagline(root) {
   for (const name2 of README_NAMES) {
-    const path = join19(root, name2);
+    const path = join20(root, name2);
     if (!existsSync9(path)) continue;
     try {
       return taglineFromReadme(readFileSync13(path, "utf8"));
@@ -20676,7 +20725,7 @@ var init_onboard = __esm({
 // src/lsp/config.ts
 import { existsSync as existsSync10, readFileSync as readFileSync14 } from "fs";
 import { homedir as homedir2 } from "os";
-import { join as join20, resolve as resolve8 } from "path";
+import { join as join21, resolve as resolve8 } from "path";
 function repoLspConfigTrusted(trust = {}) {
   if (trust.trustRepoConfig === true) return true;
   const env = (process.env.CODEINDEX_TRUST_LSP_CONFIG ?? "").trim().toLowerCase();
@@ -20684,7 +20733,7 @@ function repoLspConfigTrusted(trust = {}) {
 }
 function userLspConfigPath() {
   const xdg = process.env.XDG_CONFIG_HOME?.trim();
-  return join20(xdg ? resolve8(xdg) : join20(homedir2(), ".config"), "codeindex", LSP_CONFIG_NAME);
+  return join21(xdg ? resolve8(xdg) : join21(homedir2(), ".config"), "codeindex", LSP_CONFIG_NAME);
 }
 function resolveLspConfigPath(repo, trust = {}) {
   const env = process.env.CODEINDEX_LSP_CONFIG;
@@ -20695,8 +20744,8 @@ function resolveLspConfigPath(repo, trust = {}) {
   }
   const trusted = repoLspConfigTrusted(trust);
   let ignored;
-  const inRepo = join20(repo, LSP_CONFIG_DIR, LSP_CONFIG_NAME);
-  const inCwd = join20(process.cwd(), LSP_CONFIG_DIR, LSP_CONFIG_NAME);
+  const inRepo = join21(repo, LSP_CONFIG_DIR, LSP_CONFIG_NAME);
+  const inCwd = join21(process.cwd(), LSP_CONFIG_DIR, LSP_CONFIG_NAME);
   for (const [path, source] of [[inRepo, "repo"], [inCwd, "cwd"]]) {
     if (source === "cwd" && path === inRepo) continue;
     if (!existsSync10(path)) continue;
@@ -20791,13 +20840,13 @@ var init_config2 = __esm({
 
 // src/lsp/refs.ts
 import { readFileSync as readFileSync15 } from "fs";
-import { join as join21 } from "path";
+import { join as join22 } from "path";
 function lspUnavailable(server, reason) {
   return { server, ok: false, reason, refs: [], agreement: { both: [], lspOnly: [], staticOnly: [] } };
 }
 function columnOfSymbol(root, rel2, line2, name2) {
   try {
-    const text = readFileSync15(join21(root, rel2), "utf8").split(/\r?\n/)[line2 - 1];
+    const text = readFileSync15(join22(root, rel2), "utf8").split(/\r?\n/)[line2 - 1];
     return text === void 0 ? 0 : nameColumn(text, name2);
   } catch {
     return 0;
@@ -20899,7 +20948,7 @@ function refOrder(a, b) {
 }
 function readTextOrEmpty(root, rel2) {
   try {
-    return readFileSync15(join21(root, rel2), "utf8");
+    return readFileSync15(join22(root, rel2), "utf8");
   } catch {
     return "";
   }
@@ -21326,7 +21375,7 @@ var init_client = __esm({
 
 // src/lsp/callers.ts
 import { readFileSync as readFileSync16 } from "fs";
-import { join as join22 } from "path";
+import { join as join23 } from "path";
 function callersAgreement(calls, statik) {
   const sites = "callers" in statik ? statik.callers : void 0;
   const staticFiles = /* @__PURE__ */ new Set();
@@ -21348,7 +21397,7 @@ async function collectIncomingCalls(scan2, defs, session, languageId) {
   if (!session.capabilities.callHierarchy) return { calls, reason: "server does not provide textDocument/prepareCallHierarchy" };
   try {
     for (const def of defs) {
-      const text = readFileSync16(join22(scan2.root, def.file), "utf8");
+      const text = readFileSync16(join23(scan2.root, def.file), "utf8");
       session.didOpen(def.file, text, languageId ?? def.lang);
       calls.push(...await session.incomingCalls(def.file, def.line, columnOfSymbol(scan2.root, def.file, def.line, def.name)));
     }
@@ -22162,7 +22211,7 @@ var init_rules = __esm({
 });
 
 // src/deadcode.ts
-import { join as join23 } from "path";
+import { join as join24 } from "path";
 function isTail(rel2) {
   return tierForPath(dirOf(rel2) || "(root)") === 2 || /(^|\/)testdata\//.test(rel2);
 }
@@ -22306,7 +22355,7 @@ function referencedElsewhere(scan2, candidates, relations) {
       const family = familyOf(f.lang);
       const names = blind.get(family);
       if (!names) continue;
-      const text = readText(join23(scan2.root, f.rel));
+      const text = readText(join24(scan2.root, f.rel));
       const token = family === "js" ? /[A-Za-z_$][\w$]*/g : /[A-Za-z_]\w*/g;
       const found = /* @__PURE__ */ new Set();
       for (const m of text.match(token) ?? []) if (names.has(m)) found.add(m);
@@ -22325,7 +22374,7 @@ function referencedElsewhere(scan2, candidates, relations) {
     const names = new Set(list.map((s) => s.name));
     const token = familyOf(list[0].lang) === "js" ? /[A-Za-z_$][\w$]*/g : /[A-Za-z_]\w*/g;
     const linesOf = /* @__PURE__ */ new Map();
-    codeOnly(readText(join23(scan2.root, rel2)), list[0].lang).split("\n").forEach((text, i2) => {
+    codeOnly(readText(join24(scan2.root, rel2)), list[0].lang).split("\n").forEach((text, i2) => {
       for (const m of text.match(token) ?? []) if (names.has(m)) (linesOf.get(m) ?? linesOf.set(m, []).get(m)).push(i2 + 1);
     });
     for (const s of list) {
@@ -22410,7 +22459,7 @@ function libraryApi(scan2, ctx) {
   for (const f of scan2.files) {
     const base = f.rel.slice(f.rel.lastIndexOf("/") + 1);
     if (base !== "build.gradle" && base !== "build.gradle.kts" && base !== "pom.xml") continue;
-    const text = readText(join23(scan2.root, f.rel));
+    const text = readText(join24(scan2.root, f.rel));
     const published = base === "pom.xml" ? /<distributionManagement>|maven-deploy-plugin|central-publishing-maven-plugin|nexus-staging-maven-plugin/.test(text) : /\bjava-library\b|\bmaven-publish\b|com\.vanniktech\.maven\.publish/.test(text);
     if (published) libraryDirs.push(dirOf(f.rel));
   }
@@ -22439,7 +22488,7 @@ function manifestEntries(scan2, ctx, byRel) {
     const base = f.rel.slice(f.rel.lastIndexOf("/") + 1);
     const dir = dirOf(f.rel);
     if (base === "package.json") {
-      const pkg = tolerantJsonParse(readText(join23(scan2.root, f.rel)));
+      const pkg = tolerantJsonParse(readText(join24(scan2.root, f.rel)));
       if (!pkg || typeof pkg !== "object") continue;
       const leaves = [];
       const collect2 = (v) => {
@@ -22461,7 +22510,7 @@ function manifestEntries(scan2, ctx, byRel) {
         }
       }
     } else if (base === "pyproject.toml") {
-      const text = readText(join23(scan2.root, f.rel));
+      const text = readText(join24(scan2.root, f.rel));
       const section = /^\[(?:project\.(?:gui-)?scripts|tool\.poetry\.scripts)\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/gm;
       for (const m of text.matchAll(section)) {
         for (const e of m[1].matchAll(/^\s*[\w.-]+\s*=\s*["']([\w.]+):(\w+)[\w.]*["']/gm)) {
@@ -23185,7 +23234,7 @@ var init_patharg = __esm({
 
 // src/coverage.ts
 import { readFileSync as readFileSync17 } from "fs";
-import { extname as extname4, join as join24 } from "path";
+import { extname as extname4, join as join25 } from "path";
 function oversizedNaming(scan2, name2) {
   if (!scan2.oversized?.length || !/^[A-Za-z_$][\w$]*$/.test(name2)) return [];
   let memo = wordMemo.get(scan2);
@@ -23198,7 +23247,7 @@ function oversizedNaming(scan2, name2) {
     if (o.size > MAX_PROBE_BYTES || classify(o.rel, extname4(o.rel).toLowerCase()) !== "code") continue;
     let text;
     try {
-      text = readFileSync17(join24(scan2.root, o.rel), "utf8");
+      text = readFileSync17(join25(scan2.root, o.rel), "utf8");
     } catch {
       continue;
     }
@@ -23311,7 +23360,7 @@ var init_persist = __esm({
 
 // src/mcp/session.ts
 import { realpathSync as realpathSync6, statSync as statSync9 } from "fs";
-import { isAbsolute as isAbsolute8, join as join25, relative as relative8, sep as sep6 } from "path";
+import { isAbsolute as isAbsolute8, join as join26, relative as relative8, sep as sep6 } from "path";
 function scanFingerprint(scan2) {
   return sha1(scan2.files.map((f) => `${f.rel}:${f.hash}`).join("\n"));
 }
@@ -23326,7 +23375,7 @@ async function memoizedEmbeddingIndex(key, build) {
 function memoizedEmbedModel(modelDir) {
   let stat;
   try {
-    stat = statSync9(join25(modelDir, "model.json"));
+    stat = statSync9(join26(modelDir, "model.json"));
   } catch {
     return void 0;
   }
@@ -23428,12 +23477,13 @@ function getScan(repo, opts = {}, walked) {
   const hit = sessionGet(key);
   if (hit) {
     againstGrammars(hit);
-    if (walked && hit.walked === walked) {
+    const linksHold = linkTargetsHold(repo, hit.scan.linkTargets);
+    if (walked && hit.walked === walked && linksHold) {
       syncCommit(hit, headCommit(repo));
       return hit.scan;
     }
     const fresh2 = scanRepo(repo, { ...opts, cache: hit.cacheMap, precomputedWalk: walked });
-    if (fresh2.contentUnchanged) {
+    if (fresh2.contentUnchanged && linksHold) {
       if (fresh2.cacheDirty) hit.cacheMap = toCacheMap(fresh2);
       syncCommit(hit, fresh2.commit);
       hit.walked = walked;
@@ -23463,7 +23513,8 @@ async function getScanParallel(repo, opts = {}, walked, warm = async () => {
   const existing = sessionCaches.find((entry2) => entry2.key === key);
   if (existing) {
     againstGrammars(existing);
-    if (walked && existing.walked === walked) {
+    const linksHold = linkTargetsHold(repo, existing.scan.linkTargets);
+    if (walked && existing.walked === walked && linksHold) {
       syncCommit(existing, headCommit(repo));
       sessionGet(key);
       return existing.scan;
@@ -23479,12 +23530,12 @@ async function getScanParallel(repo, opts = {}, walked, warm = async () => {
     if (walked && needsGrammarWarm(walked, originalCache, opts.fullHash)) {
       await warm();
       const fresh2 = await scanRepoParallel(repo, { ...opts, cache: originalCache, precomputedWalk: walked });
-      if (fresh2.contentUnchanged) return reuseUnchanged(fresh2);
+      if (fresh2.contentUnchanged && linksHold) return reuseUnchanged(fresh2);
       sessionPut({ key, scan: fresh2, cacheMap: toCacheMap(fresh2), walked });
       return fresh2;
     }
     const provisional = scanRepo(repo, { ...opts, cache: originalCache, precomputedWalk: walked });
-    if (provisional.contentUnchanged) {
+    if (provisional.contentUnchanged && linksHold) {
       return reuseUnchanged(provisional);
     }
     if (walked) {
@@ -23532,6 +23583,7 @@ var init_session = __esm({
     init_pipeline();
     init_scan();
     init_pool();
+    init_link_targets();
     init_preload();
     init_loader();
     init_model();
@@ -23546,7 +23598,7 @@ var init_session = __esm({
 // src/mcp/watch.ts
 import { existsSync as existsSync11, mkdtempSync as mkdtempSync3, rmSync as rmSync5, statSync as statSync10, watch as watchFs, writeFileSync as writeFileSync5 } from "fs";
 import { tmpdir } from "os";
-import { join as join26 } from "path";
+import { join as join27 } from "path";
 function watchRepo(repo, warn, maxDirs = MAX_WATCHED_DIRS) {
   if (process.platform === "linux") return new DirWatch(repo, warn, maxDirs);
   return hintWatch(repo, warn);
@@ -23624,7 +23676,7 @@ var init_watch = __esm({
         const barrier = this.barrier;
         if (!barrier) return Promise.resolve(void 0);
         const name2 = `barrier-${++barrier.seq}`;
-        const file = join26(barrier.dir, name2);
+        const file = join27(barrier.dir, name2);
         return new Promise((resolvePromise) => {
           const finish = (value) => {
             clearTimeout(timer);
@@ -23644,7 +23696,7 @@ var init_watch = __esm({
       openBarrier() {
         let dir;
         try {
-          dir = mkdtempSync3(join26(tmpdir(), "codeindex-watch-"));
+          dir = mkdtempSync3(join27(tmpdir(), "codeindex-watch-"));
           const barrier = {
             dir,
             seq: 0,
@@ -23674,7 +23726,7 @@ var init_watch = __esm({
           }
         });
         const info2 = ".git/info";
-        if (existsSync11(join26(this.repo, info2)) && statSync10(join26(this.repo, info2)).isDirectory()) {
+        if (existsSync11(join27(this.repo, info2)) && statSync10(join27(this.repo, info2)).isDirectory()) {
           visited.add(info2);
           this.add(info2);
         }
@@ -23692,7 +23744,7 @@ var init_watch = __esm({
           return;
         }
         try {
-          const watcher = watchFs(rel2 ? join26(this.repo, rel2) : this.repo, (event, filename) => this.onEvent(rel2, event, filename));
+          const watcher = watchFs(rel2 ? join27(this.repo, rel2) : this.repo, (event, filename) => this.onEvent(rel2, event, filename));
           watcher.on("error", () => {
             this.events++;
             this.forget(rel2);
@@ -23744,7 +23796,7 @@ var init_watch = __esm({
 
 // src/mcp/protocol.ts
 import { readFileSync as readFileSync19, statSync as statSync11 } from "fs";
-import { join as join27 } from "path";
+import { join as join28 } from "path";
 import { pathToFileURL as pathToFileURL3 } from "url";
 function validateArgs(schema, args2) {
   const props = schema.properties ?? {};
@@ -23816,9 +23868,9 @@ function capResponse(text, tool, repo, maxBytes, wholeRepo = true, onWire) {
   const bytes = onWire ?? textBytes;
   if (bytes <= maxBytes) return text;
   const artifactName = wholeRepo && Object.hasOwn(ARTIFACT_FOR, tool) ? ARTIFACT_FOR[tool] : void 0;
-  const artifact = artifactName ? join27(repo, INDEX_DIR, artifactName) : void 0;
+  const artifact = artifactName ? join28(repo, INDEX_DIR, artifactName) : void 0;
   const state = artifact ? artifactState(artifact, text, textBytes) : void 0;
-  const refresh = `codeindex index --repo ${shellQuote(repo)} --out ${shellQuote(join27(repo, INDEX_DIR))}`;
+  const refresh = `codeindex index --repo ${shellQuote(repo)} --out ${shellQuote(join28(repo, INDEX_DIR))}`;
   return JSON.stringify(
     {
       truncated: true,
@@ -24868,7 +24920,7 @@ __export(mcp_exports, {
   warmGrammarsForWalk: () => warmGrammarsForWalk
 });
 import { readFileSync as readFileSync20, realpathSync as realpathSync7, statSync as statSync12 } from "fs";
-import { basename as basename6, isAbsolute as isAbsolute9, join as join28, relative as relative9, resolve as resolve10, sep as sep7 } from "path";
+import { basename as basename6, isAbsolute as isAbsolute9, join as join29, relative as relative9, resolve as resolve10, sep as sep7 } from "path";
 function isRpcRequest(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const req = value;
@@ -25114,7 +25166,7 @@ async function callTool(name2, args2, repo, progress, walkRepo = async (r) => ({
     const fn = name2 === "replace_symbol_body" ? replaceSymbolBody : name2 === "insert_after_symbol" ? insertAfterSymbol : insertBeforeSymbol;
     const file = str(args2.file);
     const result = fn(scan2, namePath, body2, file === void 0 ? void 0 : indexedFile(scan2, repo, file), { line: line2, strict: args2.strict === true });
-    sessionForgetFile(join28(scan2.root, result.file));
+    sessionForgetFile(join29(scan2.root, result.file));
     return JSON.stringify(result, null, 2);
   }
   if (name2 === "write_memory") {
@@ -25264,7 +25316,7 @@ async function callTool(name2, args2, repo, progress, walkRepo = async (r) => ({
       if (model) {
         const index = await memoizedEmbeddingIndex(
           { mode: "static", identity: `${modelDir}#${model.modelId}`, scan: scan2 },
-          (previous) => buildEmbeddingIndex(scan2, model, { previous: previous ?? readEmbeddingsFile(join28(repo, INDEX_DIR, "embeddings.bin")) })
+          (previous) => buildEmbeddingIndex(scan2, model, { previous: previous ?? readEmbeddingsFile(join29(repo, INDEX_DIR, "embeddings.bin")) })
         );
         return answer(explainSemantic(scan2, query, index, { ...lexOpts, model }), "static");
       }
@@ -25386,7 +25438,7 @@ async function callTool(name2, args2, repo, progress, walkRepo = async (r) => ({
       const unreadable = new Error(`cannot read rules config ${configPath}`);
       let abs;
       try {
-        abs = realpathSync7(isAbsolute9(configPath) ? configPath : join28(repo, configPath));
+        abs = realpathSync7(isAbsolute9(configPath) ? configPath : join29(repo, configPath));
       } catch {
         throw unreadable;
       }
@@ -25699,7 +25751,7 @@ __export(rewrite_exports, {
   tokenize: () => tokenize2
 });
 import { existsSync as existsSync12, readFileSync as readFileSync21 } from "fs";
-import { dirname as dirname8, join as join29, relative as relative10, resolve as resolve11, sep as sep8 } from "path";
+import { dirname as dirname8, join as join30, relative as relative10, resolve as resolve11, sep as sep8 } from "path";
 function lex(line2) {
   const out2 = [];
   let cur = "";
@@ -26268,7 +26320,7 @@ function gitGrepUniverseIsWalks(cwd, scope) {
 }
 function submodulesAround(cwd) {
   for (let dir = resolve11(cwd); ; dir = dirname8(dir)) {
-    const modules = join29(dir, ".gitmodules");
+    const modules = join30(dir, ".gitmodules");
     if (existsSync12(modules)) {
       let text;
       try {
@@ -26278,7 +26330,7 @@ function submodulesAround(cwd) {
       }
       return [...text.matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)].map((m) => resolve11(dir, m[1]));
     }
-    if (existsSync12(join29(dir, ".git")) || dirname8(dir) === dir) return [];
+    if (existsSync12(join30(dir, ".git")) || dirname8(dir) === dir) return [];
   }
 }
 function rewriteCommand(cmd, bin = "codeindex", cwd) {
@@ -26636,16 +26688,16 @@ init_extract();
 init_web_tree_sitter();
 init_loader();
 init_sort();
-import { existsSync as existsSync4, readFileSync as readFileSync7 } from "fs";
-import { join as join7 } from "path";
+import { existsSync as existsSync5, readFileSync as readFileSync7 } from "fs";
+import { join as join8 } from "path";
 var queries = /* @__PURE__ */ new Map();
 function queryFor(key, language) {
   const cached = queries.get(key);
   if (cached !== void 0) return cached;
   let compiled = null;
   for (const dir of resolveGrammarsTier().dirs) {
-    const path = join7(dir, `${key}.tags.scm`);
-    if (!existsSync4(path)) continue;
+    const path = join8(dir, `${key}.tags.scm`);
+    if (!existsSync5(path)) continue;
     try {
       compiled = new Query(language, readFileSync7(path, "utf8"));
     } catch {
@@ -26657,7 +26709,7 @@ function queryFor(key, language) {
   return compiled;
 }
 function tagsQueryStatus(key) {
-  const present = resolveGrammarsTier().dirs.some((d) => existsSync4(join7(d, `${key}.tags.scm`)));
+  const present = resolveGrammarsTier().dirs.some((d) => existsSync5(join8(d, `${key}.tags.scm`)));
   if (!present) return { present: false, compiled: false };
   const language = languageFor(key);
   if (!language) return { present: true, compiled: false };
@@ -26711,8 +26763,8 @@ init_loader();
 init_types();
 init_util();
 import { createHash as createHash2 } from "crypto";
-import { existsSync as existsSync5, mkdirSync, mkdtempSync, readFileSync as readFileSync8, renameSync, rmSync, writeFileSync } from "fs";
-import { dirname as dirname4, join as join8, resolve as resolve5, sep as sep4 } from "path";
+import { existsSync as existsSync6, mkdirSync, mkdtempSync, readFileSync as readFileSync8, renameSync, rmSync, writeFileSync } from "fs";
+import { dirname as dirname4, join as join9, resolve as resolve5, sep as sep4 } from "path";
 import { gunzipSync } from "zlib";
 var DEFAULT_GRAMMARS_URL = `https://github.com/maxgfr/codeindex/releases/download/v${ENGINE_VERSION}/grammars-${ENGINE_VERSION}.tar.gz`;
 var GRAMMARS_CHECKSUM_TIMEOUT_MS = 3e4;
@@ -26810,21 +26862,21 @@ function extractGrammarsTarball(bytes, destDir) {
 }
 function installGrammarCacheAtomically(tempDir, cacheDir, markerPath, expectedSha256, rename = renameSync, cleanup = rmSync) {
   const parent = dirname4(cacheDir);
-  const swapDir = mkdtempSync(join8(parent, ".grammars-swap-"));
-  const previousCache = join8(swapDir, "previous-cache");
-  const previousMarker = join8(swapDir, "previous-marker");
-  const nextMarker = join8(swapDir, "next-marker");
+  const swapDir = mkdtempSync(join9(parent, ".grammars-swap-"));
+  const previousCache = join9(swapDir, "previous-cache");
+  const previousMarker = join9(swapDir, "previous-marker");
+  const nextMarker = join9(swapDir, "next-marker");
   let cacheBackedUp = false;
   let markerBackedUp = false;
   let cacheInstalled = false;
   let markerInstalled = false;
   try {
     if (expectedSha256) writeFileSync(nextMarker, expectedSha256 + "\n");
-    if (existsSync5(cacheDir)) {
+    if (existsSync6(cacheDir)) {
       rename(cacheDir, previousCache);
       cacheBackedUp = true;
     }
-    if (existsSync5(markerPath)) {
+    if (existsSync6(markerPath)) {
       rename(markerPath, previousMarker);
       markerBackedUp = true;
     }
@@ -26843,10 +26895,10 @@ function installGrammarCacheAtomically(tempDir, cacheDir, markerPath, expectedSh
         rollbackErrors.push(rollback);
       }
     };
-    if (markerInstalled && existsSync5(markerPath)) attempt(() => rmSync(markerPath, { force: true }));
-    if (cacheInstalled && existsSync5(cacheDir)) attempt(() => rmSync(cacheDir, { recursive: true, force: true }));
-    if (markerBackedUp && existsSync5(previousMarker)) attempt(() => rename(previousMarker, markerPath));
-    if (cacheBackedUp && existsSync5(previousCache)) attempt(() => rename(previousCache, cacheDir));
+    if (markerInstalled && existsSync6(markerPath)) attempt(() => rmSync(markerPath, { force: true }));
+    if (cacheInstalled && existsSync6(cacheDir)) attempt(() => rmSync(cacheDir, { recursive: true, force: true }));
+    if (markerBackedUp && existsSync6(previousMarker)) attempt(() => rename(previousMarker, markerPath));
+    if (cacheBackedUp && existsSync6(previousCache)) attempt(() => rename(previousCache, cacheDir));
     if (rollbackErrors.length === 0) {
       try {
         rmSync(swapDir, { recursive: true, force: true });
@@ -26884,9 +26936,9 @@ async function pullGrammars(cacheDir, opts = {}) {
       };
     }
   }
-  const runtime = join8(cacheDir, "web-tree-sitter.wasm");
-  const markerPath = join8(dirname4(cacheDir), `${ENGINE_VERSION}.sha256`);
-  if (existsSync5(runtime) && expected && existsSync5(markerPath)) {
+  const runtime = join9(cacheDir, "web-tree-sitter.wasm");
+  const markerPath = join9(dirname4(cacheDir), `${ENGINE_VERSION}.sha256`);
+  if (existsSync6(runtime) && expected && existsSync6(markerPath)) {
     let marker = "";
     try {
       marker = readFileSync8(markerPath, "utf8").trim();
@@ -26914,9 +26966,9 @@ async function pullGrammars(cacheDir, opts = {}) {
   let tmp;
   try {
     mkdirSync(dirname4(cacheDir), { recursive: true });
-    tmp = mkdtempSync(join8(dirname4(cacheDir), ".grammars-tmp-"));
+    tmp = mkdtempSync(join9(dirname4(cacheDir), ".grammars-tmp-"));
     extractGrammarsTarball(bytes, tmp);
-    if (!existsSync5(join8(tmp, "web-tree-sitter.wasm"))) {
+    if (!existsSync6(join9(tmp, "web-tree-sitter.wasm"))) {
       throw new Error("archive is missing web-tree-sitter.wasm");
     }
     installGrammarCacheAtomically(tmp, cacheDir, markerPath, expected);
@@ -27001,7 +27053,7 @@ init_derived();
 init_relations();
 init_workspaces();
 init_util();
-import { join as join17 } from "path";
+import { join as join18 } from "path";
 import { pathToFileURL as pathToFileURL2 } from "url";
 var Bytes = class {
   buf;
@@ -27400,7 +27452,7 @@ function renderScip(scan2, opts = {}) {
   const binder = createCallBinder(scan2, importPairsFor(scan2));
   const documents = [];
   for (const f of docs) {
-    const text = readText(join17(scan2.root, f.rel));
+    const text = readText(join18(scan2.root, f.rel));
     const lines = text.split("\n").map((l) => l.endsWith("\r") ? l.slice(0, -1) : l);
     const locate = (lineNo, name2) => {
       const line2 = lines[lineNo - 1];
@@ -27527,7 +27579,7 @@ init_types();
 init_types();
 init_loader();
 import { existsSync as existsSync13, lstatSync as lstatSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync22, renameSync as renameSync5, rmSync as rmSync6, statSync as statSync13, writeFileSync as writeFileSync6 } from "fs";
-import { isAbsolute as isAbsolute10, join as join30, resolve as resolve12 } from "path";
+import { isAbsolute as isAbsolute10, join as join31, resolve as resolve12 } from "path";
 init_pipeline();
 init_hash();
 init_graph_json();
@@ -27538,6 +27590,7 @@ init_pool();
 init_preload();
 init_status();
 init_freshness();
+init_link_targets();
 init_classify();
 init_cache();
 init_walk();
@@ -28242,7 +28295,7 @@ function warnPathFlags(flags2) {
   if (scope === ".." || scope.startsWith("../") || isAbsolute10(scope)) {
     process.stderr.write(`codeindex: warning: --scope ${flags2.scope} is outside --repo ${flags2.repo} \u2014 nothing matches
 `);
-  } else if (scope && !/[*?[]/.test(scope) && !existsSync13(join30(flags2.repo, scope))) {
+  } else if (scope && !/[*?[]/.test(scope) && !existsSync13(join31(flags2.repo, scope))) {
     process.stderr.write(`codeindex: warning: --scope ${flags2.scope} does not exist under ${flags2.repo} \u2014 nothing matches
 `);
   }
@@ -28547,15 +28600,15 @@ ${HELP}`);
     if (!flags2.out) throw new Error("index needs --out <dir>");
     const outDir = flags2.out;
     mkdirSync4(outDir, { recursive: true });
-    const cachePath = join30(outDir, "cache.json");
+    const cachePath = join31(outDir, "cache.json");
     await warmPresentGrammars();
     const modelDir = resolveEmbedModelDir(flags2.repo);
     const { model, error: modelError } = tryLoadEmbedModel(modelDir);
     if (modelError) process.stderr.write(`codeindex: ${modelError} \u2014 embeddings.bin skipped; re-run \`codeindex embed pull\`
 `);
-    const graphPath = join30(outDir, "graph.json");
-    const symbolsPath = join30(outDir, "symbols.json");
-    const embedPath = join30(outDir, "embeddings.bin");
+    const graphPath = join31(outDir, "graph.json");
+    const symbolsPath = join31(outDir, "symbols.json");
+    const embedPath = join31(outDir, "embeddings.bin");
     const artifactSha = (path) => {
       try {
         return sha1(readFileSync22(path));
@@ -28587,7 +28640,7 @@ ${HELP}`);
     });
     const extraction = extractionProfile(scan2.files, flags2.maxCalls, grammarReady, { profile: persisted?.meta.extraction });
     if (scan2.files.length === 0) warnEmptyScan(flags2);
-    const freshnessPath = join30(outDir, FRESHNESS_FILE);
+    const freshnessPath = join31(outDir, FRESHNESS_FILE);
     const writeFreshness = (out2) => {
       let cacheStat;
       try {
@@ -28623,6 +28676,7 @@ ${HELP}`);
           symbolsSha1: out2.symbolsSha1,
           embed: out2.embed,
           extraction,
+          linkTargets: renderLinkTargets(out2.linkTargets),
           files
         }) + "\n"
       );
@@ -28644,7 +28698,7 @@ ${HELP}`);
     } else if (restampedGraph) {
       const graphJson = renderGraphJson(restampedGraph);
       writeArtifact(graphPath, graphJson);
-      writeCache({ graphSha1: sha1(graphJson), symbolsSha1: meta.symbolsSha1, embed: meta.embed });
+      writeCache({ graphSha1: sha1(graphJson), symbolsSha1: meta.symbolsSha1, embed: meta.embed, linkTargets: meta.linkTargets });
       process.stderr.write(
         `codeindex: ${scan2.files.length} files \u2192 ${outDir}/graph.json + symbols.json${scan2.capped ? " (capped)" : ""} (unchanged at a new commit \u2014 graph.json restamped, symbols.json reused)
 `
@@ -28666,7 +28720,7 @@ ${HELP}`);
         embedMeta = { embedVersion: EMBED_VERSION, modelId: model.modelId, sha1: sha1(bytes) };
         embedNote = ` + embeddings.bin (${index.records.length} records, model ${model.modelId})`;
       }
-      writeCache({ graphSha1: sha1(graphJson), symbolsSha1: sha1(symbolsJson), embed: embedMeta });
+      writeCache({ graphSha1: sha1(graphJson), symbolsSha1: sha1(symbolsJson), embed: embedMeta, linkTargets: scan2.linkTargets });
       process.stderr.write(`codeindex: ${scan2.files.length} files \u2192 ${outDir}/graph.json + symbols.json${embedNote}${scan2.capped ? " (capped)" : ""}
 `);
       for (const w of [...new Set(resolveContextFor(scan2).warnings)].sort()) {
@@ -28877,7 +28931,7 @@ ${HELP}`);
       if (endpoint) {
         let fused;
         try {
-          const cacheFile = existsSync13(join30(indexDirPath(flags2.repo, indexDir), "cache.json")) ? join30(indexDirPath(flags2.repo, indexDir), "embed-cache", `endpoint-${sha1(embedEndpointUrl(endpoint)).slice(0, 12)}.bin`) : void 0;
+          const cacheFile = existsSync13(join31(indexDirPath(flags2.repo, indexDir), "cache.json")) ? join31(indexDirPath(flags2.repo, indexDir), "embed-cache", `endpoint-${sha1(embedEndpointUrl(endpoint)).slice(0, 12)}.bin`) : void 0;
           const modelId = cacheFile ? await endpointModelId() : void 0;
           const previous = cacheFile ? readEmbeddingsFile(cacheFile) : void 0;
           const index = await buildEndpointIndex(scan2, { previous, modelId });
@@ -28901,7 +28955,7 @@ ${HELP}`);
           );
           lexical();
         } else {
-          const previous = readEmbeddingsFile(join30(indexDirPath(flags2.repo, indexDir), "embeddings.bin"));
+          const previous = readEmbeddingsFile(join31(indexDirPath(flags2.repo, indexDir), "embeddings.bin"));
           const index = buildEmbeddingIndex(scan2, model, { previous });
           answer(explainSemantic(scan2, flags2.positional, index, { ...searchOpts, model }));
         }
@@ -28963,15 +29017,15 @@ ${HELP}`);
       const model = loadEmbedModel(modelDir);
       mkdirSync4(flags2.out, { recursive: true });
       const scan2 = await readScan();
-      const index = buildEmbeddingIndex(scan2, model, { previous: readEmbeddingsFile(join30(flags2.out, "embeddings.bin")) });
-      writeArtifact(join30(flags2.out, "embeddings.bin"), serializeEmbeddings(index));
+      const index = buildEmbeddingIndex(scan2, model, { previous: readEmbeddingsFile(join31(flags2.out, "embeddings.bin")) });
+      writeArtifact(join31(flags2.out, "embeddings.bin"), serializeEmbeddings(index));
       process.stderr.write(`codeindex: ${index.records.length} embedding records \u2192 ${flags2.out}/embeddings.bin (model ${model.modelId})
 `);
     } else if (sub === "pull") {
       const { url, sha256 } = resolveEmbedPullUrl();
-      const destDir = process.env.CODEINDEX_EMBED_DIR ?? join30(flags2.repo, ".codeindex", "models");
+      const destDir = process.env.CODEINDEX_EMBED_DIR ?? join31(flags2.repo, ".codeindex", "models");
       mkdirSync4(destDir, { recursive: true });
-      process.stderr.write(`codeindex: fetching model from ${url} \u2192 ${join30(destDir, "model.json")}
+      process.stderr.write(`codeindex: fetching model from ${url} \u2192 ${join31(destDir, "model.json")}
 `);
       let body2;
       try {
@@ -28992,8 +29046,8 @@ ${HELP}`);
         process.exitCode = 1;
         return;
       }
-      writeArtifact(join30(destDir, "model.json"), body2);
-      process.stderr.write(`codeindex: model written to ${join30(destDir, "model.json")}
+      writeArtifact(join31(destDir, "model.json"), body2);
+      process.stderr.write(`codeindex: model written to ${join31(destDir, "model.json")}
 `);
     } else {
       throw new Error("embed needs a subcommand: status | build | pull | serve");
@@ -29016,7 +29070,7 @@ ${HELP}`);
     const cacheDir = sharedGrammarsCacheDir();
     if (sub === "status") {
       const info2 = resolveGrammarsTier();
-      const present = (name2) => info2.dirs.some((d) => existsSync13(join30(d, name2)));
+      const present = (name2) => info2.dirs.some((d) => existsSync13(join31(d, name2)));
       const runtimePresent = present("web-tree-sitter.wasm");
       const target = resolveGrammarsPullTarget();
       const resolvedIn = (keys) => [...keys].filter((k) => present(`${k}.wasm`)).sort();
@@ -29066,7 +29120,7 @@ ${HELP}`);
   } else if (cmd === "churn") {
     const res = gitChurn(flags2.repo, { since: flags2.since });
     const filter = scanPathFilter(flags2.repo, scanOptions(flags2));
-    const keep = filter && ((rel2) => filter({ rel: rel2, abs: join30(flags2.repo, rel2), directory: false }));
+    const keep = filter && ((rel2) => filter({ rel: rel2, abs: join31(flags2.repo, rel2), directory: false }));
     const sorted = {};
     for (const k of [...res.churn.keys()].sort()) if (!keep || keep(k)) sorted[k] = res.churn.get(k);
     emit(JSON.stringify({ ok: res.ok, ...historyStatus(res), churn: sorted }, null, 2) + "\n", flags2.out);

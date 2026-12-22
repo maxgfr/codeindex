@@ -39,6 +39,7 @@ import type { IndexArtifacts } from "./pipeline.js";
 import { sha1 } from "./hash.js";
 import { walk, type WalkResult } from "./walk.js";
 import { classify } from "./classify.js";
+import { linkTargetsHold, parseLinkTargets, type LinkTargets } from "./link-targets.js";
 
 // The default index location, relative to the repo root.
 export const INDEX_DIR = ".codeindex";
@@ -57,6 +58,10 @@ export interface PersistedMeta {
   // How the code records were extracted (see compatibleEntries). Absent in
   // caches written before it was recorded, and then no code record is reused.
   extraction?: ExtractionProfile;
+  // The answers graph.json was built on about files outside the index (see
+  // link-targets.ts). Absent in an index written before they were recorded,
+  // whose artifacts are then never reused.
+  linkTargets?: LinkTargets;
 }
 
 // Where an index dir lives. RELATIVE to the repo by contract, but an absolute
@@ -176,7 +181,7 @@ export function inspectPersistedIndex(
     return { unusable: code === "ENOENT" || code === "ENOTDIR" ? "absent" : "unreadable" };
   }
   let parsed:
-    | ({ schemaVersion?: number; extractorVersion?: number; files?: Record<string, PersistedCacheEntry> } & PersistedMeta)
+    | ({ schemaVersion?: number; extractorVersion?: number; files?: Record<string, PersistedCacheEntry>; linkTargets?: unknown } & Omit<PersistedMeta, "linkTargets">)
     | undefined;
   try {
     parsed = JSON.parse(text) as typeof parsed;
@@ -207,6 +212,7 @@ export function inspectPersistedIndex(
       symbolsSha1: parsed.symbolsSha1,
       embed: parsed.embed,
       extraction: parseExtractionProfile(parsed.extraction),
+      linkTargets: parseLinkTargets(parsed.linkTargets),
     },
   };
 }
@@ -254,7 +260,8 @@ function restamped(graph: Graph, commit: string | undefined): Graph {
 
 // The freshness guard, applied to a scan seeded from cache.json:
 // contentUnchanged proves this scan's records are the ones that built the
-// on-disk artifacts; engineVersion pins the version stamp graph.json embeds;
+// on-disk artifacts; linkTargets proves the same of the files no record
+// describes; engineVersion pins the version stamp graph.json embeds;
 // the sha checks prove the on-disk bytes ARE that build's output. All true ⇒
 // symbols.json is byte-equal to a build run here, and graph.json is too once
 // its commit stamp is brought to this scan's HEAD. Graph/SymbolIndex are pure
@@ -274,7 +281,9 @@ export function persistedArtifacts(
     !scan.contentUnchanged ||
     meta.engineVersion !== ENGINE_VERSION ||
     meta.graphSha1 === undefined ||
-    meta.symbolsSha1 === undefined
+    meta.symbolsSha1 === undefined ||
+    !meta.linkTargets ||
+    !linkTargetsHold(repo, meta.linkTargets)
   ) {
     return undefined;
   }
@@ -308,6 +317,14 @@ function bothArtifacts(scan: RepoScan, onDisk: PersistedArtifacts | undefined): 
   return graph && symbols ? { scan, graph, symbols } : undefined;
 }
 
+// Artifacts taken from disk resolved no link in this process: the scan they are
+// served with answers for the ones they were built on, so that a long-lived
+// holder (the MCP session) knows when they stop standing.
+function adoptLinkTargets(scan: RepoScan, meta: PersistedMeta): void {
+  const answers = (scan.linkTargets ??= new Map());
+  for (const [path, exists] of meta.linkTargets!) answers.set(path, exists);
+}
+
 // Seed a scan from cache.json and, when the guard holds, the artifacts from
 // graph.json/symbols.json. undefined ⇒ no usable persisted index ⇒ the caller
 // takes the cold path unchanged.
@@ -331,7 +348,9 @@ export function preloadSession(
     ast: grammarReady,
   });
   const scan = scanRepo(repo, { ...opts, cache });
-  return { scan, cacheMap: toCacheMap(scan), arts: preloadArtifacts(repo, scan, persisted.meta, indexDir) };
+  const arts = preloadArtifacts(repo, scan, persisted.meta, indexDir);
+  if (arts) adoptLinkTargets(scan, persisted.meta);
+  return { scan, cacheMap: toCacheMap(scan), arts };
 }
 
 // Async variant for process boundaries that can defer grammar initialization.
@@ -387,6 +406,7 @@ export async function preloadSessionLazy(
   }
   const scan = await scanRepoParallel(repo, { ...scanOpts, workers, cache, precomputedWalk: walked });
   const onDisk = persistedArtifacts(repo, scan, persisted.meta, indexDir);
+  if (onDisk) adoptLinkTargets(scan, persisted.meta);
   let artifactsTried = false;
   let artifacts: IndexArtifacts | undefined;
   return {

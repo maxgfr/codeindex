@@ -6,12 +6,14 @@
 // vouches for a stale artifact.
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha1 } from "../src/hash.js";
 import { freshArtifacts, readFreshness } from "../src/freshness.js";
+import { getArtifacts } from "../src/mcp/session.js";
+import type { Graph } from "../src/types.js";
 import { readPersistedIndex } from "../src/preload.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mini-repo", import.meta.url));
@@ -162,5 +164,88 @@ describe("index with nothing to write", { timeout: 60_000 }, () => {
     expect(cacheBytes()).toBe(settled);
     // Another --max-calls: the profile changes, so the records are rebuilt.
     expect(index(repo, "--max-calls", "3")).not.toContain("unchanged");
+  });
+});
+
+// A link to a file the index does not hold is dangling or not according to the
+// disk alone: no record changes when an image goes, and every proof of
+// freshness used to miss it.
+describe("a file outside the index that a document links to", { timeout: 60_000 }, () => {
+  function linkedRepo(): string {
+    const repo = freshRepo();
+    mkdirSync(join(repo, "assets"));
+    writeFileSync(join(repo, "assets", "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0]));
+    writeFileSync(join(repo, "LINKS.md"), "# Links\n\n![logo](assets/logo.png)\n\n![chart](assets/my%20chart.png)\n");
+    return repo;
+  }
+  const dangling = (graph: Graph): string[] => graph.fileEdges.filter((e) => e.from === "LINKS.md" && e.dangling).map((e) => e.to).sort();
+  const graphOf = (repo: string): Graph => JSON.parse(read(repo, "graph")) as Graph;
+  const stale = (repo: string): string[] => (JSON.parse(read(repo, "status")) as { stale: string[] }).stale;
+  // cache.json and freshness.json edited together, as one run would write them.
+  function editIndex(repo: string, edit: (meta: Record<string, unknown>) => void): void {
+    for (const name of ["cache.json", "freshness.json"]) {
+      const value = JSON.parse(readFileSync(idx(repo, name), "utf8")) as Record<string, unknown>;
+      edit(value);
+      if (name === "freshness.json") {
+        const { size, mtimeMs } = statSync(idx(repo, "cache.json"));
+        value.cache = { size, mtimeMs };
+      }
+      writeFileSync(idx(repo, name), JSON.stringify(value) + "\n");
+    }
+  }
+
+  it.each(["with freshness.json", "from cache.json alone"])("deleted or created, makes the index stale (%s)", (how) => {
+    const repo = linkedRepo();
+    const settle = (): void => {
+      if (how === "from cache.json alone") rmSync(idx(repo, "freshness.json"));
+    };
+    index(repo);
+    settle();
+    expect(stale(repo)).toEqual([]);
+    const [chart] = dangling(graphOf(repo));
+    expect(dangling(graphOf(repo))).toEqual([chart]);
+
+    rmSync(join(repo, "assets", "logo.png"));
+    expect(stale(repo)).toEqual(["linked-files"]);
+    expect(dangling(graphOf(repo))).toHaveLength(2);
+    expect(index(repo)).not.toContain("unchanged");
+    settle();
+    expect(stale(repo)).toEqual([]);
+    expect(dangling(JSON.parse(readFileSync(idx(repo, "graph.json"), "utf8")) as Graph)).toHaveLength(2);
+
+    writeFileSync(join(repo, "assets", "my chart.png"), Buffer.from([0]));
+    expect(stale(repo)).toEqual(["linked-files"]);
+    expect(dangling(graphOf(repo))).toHaveLength(1);
+    index(repo);
+    expect(index(repo)).toContain("(unchanged — artifacts reused)");
+    expect(stale(repo)).toEqual([]);
+  });
+
+  it("is not vouched for by an index that never recorded it, or recorded it badly", () => {
+    const repo = linkedRepo();
+    const broken: unknown[] = [undefined, null, [], { present: ["assets/logo.png"] }, { present: ["../outside"], absent: [] }, { present: [1], absent: [] }];
+    for (const linkTargets of broken) {
+      index(repo);
+      expect(stale(repo)).toEqual([]);
+      editIndex(repo, (meta) => (meta.linkTargets = linkTargets));
+      expect(stale(repo)).toEqual(["linked-files"]);
+      expect(freshArtifacts(repo, { out: idx(repo) })).toBeUndefined();
+      expect(dangling(graphOf(repo))).toHaveLength(1);
+      expect(index(repo)).not.toContain("unchanged");
+    }
+  });
+
+  it("is asked for again by a session, whether it built the graph or read it", () => {
+    for (const indexed of [false, true]) {
+      const repo = linkedRepo();
+      if (indexed) index(repo);
+      const first = getArtifacts(repo);
+      expect(dangling(first.graph)).toHaveLength(1);
+      expect(getArtifacts(repo).graph).toBe(first.graph); // nothing moved: the same objects
+      rmSync(join(repo, "assets", "logo.png"));
+      expect(dangling(getArtifacts(repo).graph)).toHaveLength(2);
+      writeFileSync(join(repo, "assets", "logo.png"), Buffer.from([0]));
+      expect(dangling(getArtifacts(repo).graph)).toHaveLength(1);
+    }
   });
 });
