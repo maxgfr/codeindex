@@ -554,7 +554,8 @@ const PHP_USE_NAME = /^[A-Za-z_][\w\\]*$/;
 //
 // What a string, a shell command in backticks, a comment, a heredoc or the HTML around the code holds is
 // consumed by the alternatives before it, so a keyword is only ever read as
-// code: `"composer require " . 'x'` quotes the word. Each of them also ends at
+// code: `"composer require " . 'x'` quotes the word. The line break before a
+// heredoc's closing tag may be the one after its opening tag. Each of them also ends at
 // the end of the file, which keeps an unclosed one linear.
 const PHP_INCLUDE = new RegExp(
   [
@@ -563,7 +564,7 @@ const PHP_INCLUDE = new RegExp(
     /`[^`\\]*(?:\\[^][^`\\]*)*(?:`|$)/,
     /\/\*[^]*?(?:\*\/|$)/,
     /(?:\/\/|#(?!\[))[^\r\n?]*(?:\?(?!>)[^\r\n?]*)*/,
-    /<<<[ \t]*(?<quote>['"]?)(?<tag>\w+)\k<quote>\r?\n[^]*?(?:\n[ \t]*\k<tag>\b|$)/,
+    /<<<[ \t]*(?<quote>['"]?)(?<tag>\w+)\k<quote>(?=\r?\n)[^]*?(?:\n[ \t]*\k<tag>\b|$)/,
     /\?>[^]*?(?:<\?(?!xml)|$)/,
     /(?<!(?:[\w$\\]|->\s*|::\s*|\bfunction\s+))(?:require|include)(?:_once)?\s*(?:\(\s*)?(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?['"](?<path>[^'"\r\n]+)['"]/,
   ]

@@ -219,6 +219,7 @@ describe("PHP import scan", () => {
       "switch (1) { case require 'd.php': $x = clone require 'e.php'; $y = 2 * require 'f.php'; }",
       "$s = \"x => require 'no1.php'\"; $t = 'x => require \\'no2.php\\'';",
       "$h = <<<EOT\n  x => require 'no3.php'; isn't\n  EOT;",
+      "$e = <<<TEXT\nTEXT;\nrequire 'l.php'; $e = <<<'TEXT'\n  TEXT . require 'm.php';",
       "# => require 'no4.php'",
       "#[Attr] require 'g.php';",
       "// ends here ?> require 'no5.php' <?php require 'h.php';",
@@ -226,7 +227,7 @@ describe("PHP import scan", () => {
       "$n = `grep -c ' \\` file.txt`; require 'j.php'; $m = `echo \"`; require 'k.php'; $l = `x => require 'no10.php'`;",
       "class A { function require($a = 'no6.php') {} } A::require('no7.php'); $require('no8.php'); my_include('no9.php');",
     ].join("\n");
-    expect(specs(".php", src)).toEqual(["./a.php", "./b.php", "./c.php", "./d.php", "./e.php", "./f.php", "./g.php", "./h.php", "./i.php", "./j.php", "./k.php"]);
+    expect(specs(".php", src)).toEqual(["./a.php", "./b.php", "./c.php", "./d.php", "./e.php", "./f.php", "./l.php", "./m.php", "./g.php", "./h.php", "./i.php", "./j.php", "./k.php"]);
   });
 
   it("expands group and comma uses, skips trait uses, captures directory-anchored includes", () => {
