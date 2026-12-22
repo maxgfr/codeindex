@@ -18,7 +18,7 @@ import { sha1 } from "./hash.js";
 import { renderGraphJson } from "./render/graph-json.js";
 import { renderSymbolsJson } from "./render/symbols-json.js";
 import { renderScip } from "./render/scip.js";
-import { normalizeScope, scanPathFilter, scanSummary, scanWalkOptions, type RepoScan, type ScanSkip } from "./scan.js";
+import { INDEX_ARTIFACTS, normalizeScope, scanPathFilter, scanSummary, scanWalkOptions, type RepoScan, type ScanSkip } from "./scan.js";
 import { skipHistogram, whyPath } from "./why.js";
 import { byKey } from "./sort.js";
 import { scanRepoParallel } from "./pool.js";
@@ -37,10 +37,10 @@ import {
 } from "./preload.js";
 import { indexStatus } from "./status.js";
 import { freshArtifacts, proveFresh, renderFreshness, FRESHNESS_FILE, type FreshnessScanOptions } from "./freshness.js";
-import { indexOutputs, renderLinkTargets } from "./link-targets.js";
+import { indexOutputs, realPath, renderLinkTargets } from "./link-targets.js";
 import { classify } from "./classify.js";
 import { compatibleEntries, extractionProfile, sameExtractionProfile, sameGrammarStamps } from "./cache.js";
-import { walk, type WalkResult } from "./walk.js";
+import { isInside, walk, type WalkResult } from "./walk.js";
 import { implementationsOf, typeEntry } from "./relations.js";
 import { callPath, neighborhood } from "./symbolgraph.js";
 import { buildCallerIndex, buildRawCallerIndex, callerIndexForNames, lookupCallerEntry, rawCallerSitesFor, refNames } from "./callers.js";
@@ -867,6 +867,18 @@ function writeArtifact(path: string, data: string | Uint8Array): void {
   writeFileSync(path, data);
 }
 
+// An index file that is a link is written through (see writeArtifact), and a
+// repository can come with one: `.codeindex/graph.json` pointing at a file of
+// the user's had `index` overwrite it. Told before anything is written.
+function refuseEscapingLinks(repo: string, dir: string, names: readonly string[]): void {
+  const [realRepo, realDir] = [realPath(resolve(repo)), realPath(resolve(dir))];
+  for (const name of names) {
+    const target = realPath(join(realDir, name));
+    if (isInside(realRepo, target) || isInside(realDir, target)) continue;
+    throw new Error(`${join(dir, name)} is a symbolic link out of the repository, to ${target}: it is not written through — remove it and retry`);
+  }
+}
+
 // Path flags that cannot mean what was typed, reported once on stderr (stdout
 // carries the command's output). Each used to be a silent empty or unfiltered
 // result: `--ignore-dir src/gen` compares directory NAMES and so skipped
@@ -1340,6 +1352,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
     if (!flags.out) throw new Error("index needs --out <dir>");
     const outDir = flags.out;
     mkdirSync(outDir, { recursive: true });
+    refuseEscapingLinks(flags.repo, outDir, INDEX_ARTIFACTS);
     // Incremental cache: reuse per-file records when (schema, extractor) match —
     // same invalidation discipline as ultraindex's cache.json.
     const cachePath = join(outDir, "cache.json");
@@ -1898,6 +1911,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
       }
       const model = loadEmbedModel(modelDir)!;
       mkdirSync(flags.out, { recursive: true });
+      refuseEscapingLinks(flags.repo, flags.out, ["embeddings.bin"]);
       const scan = await readScan();
       const index = buildEmbeddingIndex(scan, model, { previous: readEmbeddingsFile(join(flags.out, "embeddings.bin")) });
       writeArtifact(join(flags.out, "embeddings.bin"), serializeEmbeddings(index));
@@ -1908,6 +1922,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
       const { url, sha256 } = resolveEmbedPullUrl();
       const destDir = process.env.CODEINDEX_EMBED_DIR ?? join(flags.repo, ".codeindex", "models");
       mkdirSync(destDir, { recursive: true });
+      refuseEscapingLinks(flags.repo, destDir, ["model.json"]);
       process.stderr.write(`codeindex: fetching model from ${maskUrl(url)} → ${join(destDir, "model.json")}\n`);
       let body: string;
       try {

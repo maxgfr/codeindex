@@ -28462,6 +28462,14 @@ function writeArtifact(path, data) {
   }
   writeFileSync6(path, data);
 }
+function refuseEscapingLinks(repo, dir, names) {
+  const [realRepo, realDir] = [realPath(resolve12(repo)), realPath(resolve12(dir))];
+  for (const name2 of names) {
+    const target = realPath(join31(realDir, name2));
+    if (isInside(realRepo, target) || isInside(realDir, target)) continue;
+    throw new Error(`${join31(dir, name2)} is a symbolic link out of the repository, to ${target}: it is not written through \u2014 remove it and retry`);
+  }
+}
 function warnPathFlags(flags2) {
   for (const name2 of flags2.ignoreDirs) {
     if (!/[\\/]/.test(name2)) continue;
@@ -28780,6 +28788,7 @@ ${HELP}`);
     if (!flags2.out) throw new Error("index needs --out <dir>");
     const outDir = flags2.out;
     mkdirSync4(outDir, { recursive: true });
+    refuseEscapingLinks(flags2.repo, outDir, INDEX_ARTIFACTS);
     const cachePath = join31(outDir, "cache.json");
     await warmPresentGrammars();
     const modelDir = resolveEmbedModelDir(flags2.repo);
@@ -29197,6 +29206,7 @@ ${HELP}`);
       }
       const model = loadEmbedModel(modelDir);
       mkdirSync4(flags2.out, { recursive: true });
+      refuseEscapingLinks(flags2.repo, flags2.out, ["embeddings.bin"]);
       const scan2 = await readScan();
       const index = buildEmbeddingIndex(scan2, model, { previous: readEmbeddingsFile(join31(flags2.out, "embeddings.bin")) });
       writeArtifact(join31(flags2.out, "embeddings.bin"), serializeEmbeddings(index));
@@ -29206,6 +29216,7 @@ ${HELP}`);
       const { url, sha256 } = resolveEmbedPullUrl();
       const destDir = process.env.CODEINDEX_EMBED_DIR ?? join31(flags2.repo, ".codeindex", "models");
       mkdirSync4(destDir, { recursive: true });
+      refuseEscapingLinks(flags2.repo, destDir, ["model.json"]);
       process.stderr.write(`codeindex: fetching model from ${maskUrl(url)} \u2192 ${join31(destDir, "model.json")}
 `);
       let body2;

@@ -6,7 +6,7 @@
 // vouches for a stale artifact.
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,6 +76,44 @@ describe("the index's own files", { timeout: 60_000 }, () => {
     const flags = ["--index", out, "--max-files", "1"];
     read(repo, "status", "--check", ...flags);
     expect(JSON.parse(read(repo, "scan", ...flags))).toMatchObject({ fileCount: 1, capped: false, skipped: { "index-output": 4 } });
+  });
+});
+
+describe("a link in place of an index file", { timeout: 60_000 }, () => {
+  it("is not written through when it leaves the repository", () => {
+    const repo = freshRepo();
+    const outside = join(repo, "..", "outside.txt");
+    const run = (...args: string[]): { status: number | null; stderr: string } => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: ENV });
+    rmSync(idx(repo), { recursive: true, force: true });
+    mkdirSync(idx(repo));
+    for (const [name, target] of [["graph.json", outside], ["freshness.json", outside], ["cache.json", join(repo, "..", "new.txt")]] as const) {
+      writeFileSync(outside, "mine\n");
+      symlinkSync(target, idx(repo, name));
+      const res = run("index", "--repo", repo, "--out", idx(repo));
+      expect(res.status).toBe(2);
+      expect(res.stderr).toContain(`${idx(repo, name)} is a symbolic link out of the repository`);
+      expect(readFileSync(outside, "utf8")).toBe("mine\n");
+      expect(existsSync(join(repo, "..", "new.txt"))).toBe(false);
+      expect(readdirSync(idx(repo))).toEqual([name]);
+      rmSync(idx(repo, name));
+    }
+    const model = fileURLToPath(new URL("./fixtures/embed-model", import.meta.url));
+    symlinkSync(outside, idx(repo, "embeddings.bin"));
+    const res = spawnSync(process.execPath, [CLI, "embed", "build", "--repo", repo, "--out", idx(repo)], { encoding: "utf8", env: { ...ENV, CODEINDEX_EMBED_DIR: model } });
+    expect(res.stderr).toContain("is a symbolic link out of the repository");
+    expect(readFileSync(outside, "utf8")).toBe("mine\n");
+  });
+
+  it("is written through inside the repository, or inside an --out that is outside it", () => {
+    const repo = freshRepo();
+    rmSync(idx(repo), { recursive: true, force: true });
+    for (const out of [idx(repo), join(repo, "..", "out")]) {
+      mkdirSync(join(out, "data"), { recursive: true });
+      symlinkSync(join("data", "graph.json"), join(out, "graph.json"));
+      cli(["index", "--repo", repo, "--out", out]);
+      expect(lstatSync(join(out, "graph.json")).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(readFileSync(join(out, "data", "graph.json"), "utf8"))).toHaveProperty("fileEdges");
+    }
   });
 });
 
