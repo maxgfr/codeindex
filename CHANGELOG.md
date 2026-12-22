@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.32.6](https://github.com/maxgfr/codeindex/compare/v2.32.5...v2.32.6) (2026-12-22)
+
+### Bug Fixes
+
+* **calls:** a bare PHP call reaches functions, never methods ([5511616](https://github.com/maxgfr/codeindex/commit/55116161b266f1e32af9a3ff1b8c8094477c1d83))
+* **calls:** a computed callee names no function, and a directory import reaches index.d.ts ([52099fb](https://github.com/maxgfr/codeindex/commit/52099fb9ef092c36d9696a02b9e9d2e486281a5e))
+* **calls:** leave Ruby's own method names to Ruby ([7031c8c](https://github.com/maxgfr/codeindex/commit/7031c8c3e783c6a2e5be2b3283c2306aad69b289))
+* **calls:** read the partial declarations of one C# type as one type ([932d0bc](https://github.com/maxgfr/codeindex/commit/932d0bcd298198175060f27706cfed44e656d3ef))
+* **calls:** read the receiver of a C# ?. call from the access around it ([61aee63](https://github.com/maxgfr/codeindex/commit/61aee6343aad714faa102f391ad9471980bcbe0a))
+* **calls:** record a call to any name a declaration may have ([e1c08b6](https://github.com/maxgfr/codeindex/commit/e1c08b66072e7a1ef899bc4ea847f3361cfbbc8e))
+* **imports:** keep PHP's require after an arrow, a plus, a yield or a comment ([812c4c7](https://github.com/maxgfr/codeindex/commit/812c4c7b36c60e816cda4677a5a838743824cad3))
+* **imports:** read a Go line's comments in one pass ([31937f3](https://github.com/maxgfr/codeindex/commit/31937f3f0cfb3e9a7aae5fc29d7dd5fce44f73c8))
+* **imports:** read Go imports from the import declarations alone ([b723f71](https://github.com/maxgfr/codeindex/commit/b723f71ef6426b00331e53f56797f8c00f1362dd))
+* **imports:** read PHP's require where an expression starts ([c3c0dd8](https://github.com/maxgfr/codeindex/commit/c3c0dd8b22b9b8d6afb07a9321bd3996d79f4749))
+* **symbols:** index the declarations a statement or an unnamed namespace holds ([3e210c6](https://github.com/maxgfr/codeindex/commit/3e210c6ebd79e482fb04d05b7ff063463fa52d9d))
+* **symbols:** keep block members and file-local names what they are ([17283dd](https://github.com/maxgfr/codeindex/commit/17283dd3bd39ec2420c5670aa756fbe205d18ecc))
+
 ## [2.32.5](https://github.com/maxgfr/codeindex/compare/v2.32.4...v2.32.5) (2026-12-14)
 
 ### Bug Fixes
