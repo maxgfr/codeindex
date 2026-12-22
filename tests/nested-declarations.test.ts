@@ -1,0 +1,103 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { allGrammarKeys, ensureGrammars, grammarReady } from "../src/ast/loader.js";
+import { extractAst } from "../src/ast/extract.js";
+
+// The walk descends only through node types a spec lists as containers, so a
+// declaration under an unlisted statement did not exist. Each source declares
+// `hit` below one such statement.
+const HIT: Record<string, string[]> = {
+  ".php": [
+    "<?php\nif (! function_exists('hit')) {\n  function hit() {}\n}\n",
+    "<?php\nif ($a) {} elseif ($b) { function hit() {} }\n",
+    "<?php\nif ($a) {} else { function hit() {} }\n",
+    "<?php\nif ($a): function hit() {} endif;\n",
+    "<?php\nforeach ($a as $b) { function hit() {} }\n",
+    "<?php\ntry { function hit() {} } catch (E $e) {}\n",
+    "<?php\nswitch ($a) { case 1: function hit() {} }\n",
+    "<?php\nnamespace Foo { function hit() {} }\n",
+    "<?php\nnamespace { function hit() {} }\n",
+    "<?php\nfunction outer() { function hit() {} }\n",
+  ],
+  ".rb": [
+    "if x\n  def hit; end\nend\n",
+    "class A\n  unless x\n    def hit; end\n  end\nend\n",
+    "if x\nelsif y\n  def hit; end\nend\n",
+    "begin\n  require 'x'\nrescue LoadError\n  def hit; end\nend\n",
+    "case x\nwhen 1\n  def hit; end\nend\n",
+    "module M\n  included do\n    def hit; end\n  end\nend\n",
+  ],
+  ".lua": [
+    "if x then function hit() end end\n",
+    "if x then elseif y then function hit() end end\n",
+    "if x then else function hit() end end\n",
+    "for i = 1, 2 do local function hit() end end\n",
+    "while x do local function hit() end end\n",
+    "do local function hit() end end\n",
+    "local function outer() local function hit() end end\n",
+  ],
+  ".sh": [
+    "if a; then :; elif b; then hit() { :; }; fi\n",
+    "if a; then :; else\n  hit() { :; }\nfi\n",
+    "case $x in a) hit() { :; } ;; esac\n",
+    "have x || hit() { :; }\n",
+  ],
+  ".c": ["#ifdef X\n#else\nvoid hit(void) {}\n#endif\n", "#if X\n#elif Y\nvoid hit(void) {}\n#endif\n"],
+  ".cpp": ["namespace { void hit() {} }\n", "namespace n { namespace { void hit() {} } }\n", "#ifdef X\n#else\nvoid hit() {}\n#endif\n"],
+  ".py": ["for i in x:\n    def hit(): pass\n", "while x:\n    def hit(): pass\n"],
+};
+
+const extract = (ext: string, src: string) => extractAst("x" + ext, ext, src)!;
+
+describe("a declaration inside a statement is indexed", () => {
+  beforeAll(() => ensureGrammars(allGrammarKeys()));
+
+  for (const [ext, sources] of Object.entries(HIT)) {
+    for (const src of sources) {
+      it(`${ext}: ${JSON.stringify(src)}`, () => {
+        expect(extract(ext, src).symbols.filter((s) => s.name === "hit")).toHaveLength(1);
+      });
+    }
+  }
+
+  // Pull-only grammar: absent from a plain checkout.
+  it("Elixir: the else branch", (t) => {
+    if (!grammarReady("elixir")) return t.skip();
+    const src = "defmodule M do\n  if x do\n    def z, do: 1\n  else\n    def hit, do: 1\n  end\nend\n";
+    expect(extract(".ex", src).symbols.map((s) => s.name)).toContain("hit");
+  });
+
+  it("a loop's working variable is no constant", () => {
+    expect(extract(".py", "for i in x:\n    tmp = i\nwhile y:\n    last = 1\nKEPT = 2\n").symbols.map((s) => s.name)).toEqual(["KEPT"]);
+    expect(extract(".py", "class A:\n    for i in x:\n        tmp = i\n    kept = 2\n").symbols.map((s) => s.name)).toEqual(["A", "kept"]);
+    expect(extract(".sh", "for i in 1 2; do export LAST=$i; done\n").symbols).toEqual([]);
+  });
+
+  it("a local stays a local", () => {
+    expect(extract(".cpp", "void f() {\n#ifdef X\n#else\n  int hit = 1;\n#endif\n}\n").symbols.map((s) => s.name)).toEqual(["f"]);
+    expect(extract(".rb", "def f\n  if x\n    HIT = 1\n  end\nend\n").symbols.map((s) => s.name)).toEqual(["f"]);
+  });
+
+  it("PHP's two namespace forms name their declarations alike", () => {
+    const seen = (src: string) => extract(".php", src).symbols.map((s) => [s.name, s.parent, s.exported]);
+    const body = "function f() {}\nclass C { function m() {} }\n";
+    expect(seen(`<?php\nnamespace A\\B {\n${body}}\n`)).toEqual(seen(`<?php\nnamespace A\\B;\n${body}`));
+  });
+
+  it("a Ruby block opens its own visibility section, a branch does not", () => {
+    const src = "module M\n  private\n  class_methods do\n    def open; end\n  end\n  if x\n    def shut; end\n  end\nend\n";
+    const seen = Object.fromEntries(extract(".rb", src).symbols.map((s) => [s.name, s.exported]));
+    expect(seen).toMatchObject({ open: true, shut: false });
+  });
+
+  it("a Ruby include belongs to the type around it, never to a method", () => {
+    const rels = (src: string) => extract(".rb", src).relations.map((r) => `${r.from} ${r.kind} ${r.to}`);
+    expect(rels("class A\n  if x\n    include Foo\n  end\nend\n")).toEqual(["A implements Foo"]);
+    expect(rels("module M\n  def self.register(ext)\n    include Foo\n    list.each { |e| include e }\n  end\nend\n")).toEqual([]);
+  });
+
+  it("a Ruby class extends no call's result", () => {
+    const rels = (src: string) => extract(".rb", src).relations.map((r) => r.to);
+    expect(rels("class P < Struct.new(:x)\nend\n")).toEqual([]);
+    expect(rels("class P < Net::Base\nend\n")).toEqual(["Base"]);
+  });
+});

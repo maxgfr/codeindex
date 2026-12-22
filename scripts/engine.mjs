@@ -21,7 +21,7 @@ var init_types = __esm({
     "use strict";
     ENGINE_VERSION = "2.32.5";
     SCHEMA_VERSION = 5;
-    EXTRACTOR_VERSION = 25;
+    EXTRACTOR_VERSION = 26;
     UNNAMED_RECEIVER = "?";
   }
 });
@@ -8925,6 +8925,12 @@ function underMainGuard(node) {
   }
   return false;
 }
+function underLoop(node) {
+  for (let p = node.parent; p && p.type !== "class_definition"; p = p.parent) {
+    if (p.type === "for_statement" || p.type === "while_statement") return true;
+  }
+  return false;
+}
 function pythonAll(root) {
   const names = /* @__PURE__ */ new Set();
   let declared = false;
@@ -9305,7 +9311,10 @@ var init_specs = __esm({
           "finally_clause",
           "with_statement",
           "match_statement",
-          "case_clause"
+          "case_clause",
+          // What a loop assigns is left out of the constants (see underLoop).
+          "for_statement",
+          "while_statement"
         ]),
         exported: byPyConvention,
         publicNames: pythonAll,
@@ -9343,7 +9352,7 @@ var init_specs = __esm({
           if (node.type !== "expression_statement") return [];
           const assign = node.namedChildren[0];
           if (!assign || assign.type !== "assignment") return [];
-          if (underMainGuard(node)) return [];
+          if (underMainGuard(node) || underLoop(node)) return [];
           const names = [];
           for (let a = assign; a?.type === "assignment"; a = a.childForFieldName("right")) {
             const left = a.childForFieldName("left");
@@ -9441,9 +9450,25 @@ var init_specs = __esm({
           // `class << self` — its methods are the enclosing class's own.
           "singleton_class",
           // The `{ … }` body of a class factory's block (see rubyFactoryKind).
-          "block_body"
+          "block_body",
+          // Conditional definitions: `if RUBY_VERSION < …`, `rescue LoadError`.
+          "if",
+          "unless",
+          "elsif",
+          "else",
+          "then",
+          "begin",
+          "rescue",
+          "ensure",
+          "case",
+          "when",
+          // `included do … end`, `class_methods do … end`: the block's methods are
+          // declared for the module that opens it.
+          "call",
+          "do_block"
         ]),
-        sectionScopes: /* @__PURE__ */ new Set(["singleton_class"]),
+        // A block opens its own section: a `private` above it does not reach in.
+        sectionScopes: /* @__PURE__ */ new Set(["singleton_class", "do_block"]),
         exported: always,
         kindFrom: { assignment: rubyFactoryKind },
         nameFrom: { assignment: (node) => node.childForFieldName("left")?.text },
@@ -9471,7 +9496,9 @@ var init_specs = __esm({
         relationsFrom: {
           class: (node, ctx) => {
             if (!ctx.self) return [];
-            const to = readTypeName(node.childForFieldName("superclass"));
+            const superclass = node.childForFieldName("superclass");
+            if (superclass?.namedChildren.some((c2) => c2.type === "call")) return [];
+            const to = readTypeName(superclass);
             return to ? [rel("extends", ctx.self, to, node)] : [];
           },
           // `include Runnable` mixes a module in — Ruby's only `implements`. It is a
@@ -9733,7 +9760,32 @@ var init_specs = __esm({
           const_declaration: "const",
           namespace_definition: "namespace"
         },
-        containers: /* @__PURE__ */ new Set(["declaration_list", "enum_declaration_list", "program"]),
+        containers: /* @__PURE__ */ new Set([
+          "declaration_list",
+          "enum_declaration_list",
+          "program",
+          // `namespace Foo { … }`, whose body is a compound_statement.
+          "namespace_definition",
+          // Conditional definitions: the `if (! function_exists('x')) { … }` every
+          // helpers file is made of, in both the brace and the colon form.
+          "compound_statement",
+          "colon_block",
+          "if_statement",
+          "else_if_clause",
+          "else_clause",
+          "try_statement",
+          "catch_clause",
+          "finally_clause",
+          "foreach_statement",
+          "for_statement",
+          "while_statement",
+          "do_statement",
+          "switch_statement",
+          "switch_block",
+          "case_statement",
+          "default_statement"
+        ]),
+        unscoped: /* @__PURE__ */ new Set(["namespace_definition"]),
         // PHP has real visibility keywords, so `always` was throwing away a fact the
         // source states outright — a `private function` read as part of the API.
         exported: byNotPrivate,
@@ -9799,7 +9851,10 @@ var init_specs = __esm({
           "enumerator_list",
           "linkage_specification",
           "preproc_ifdef",
-          "preproc_if"
+          "preproc_if",
+          "preproc_elif",
+          "preproc_elifdef",
+          "preproc_else"
         ]),
         exported: always,
         calls: { call_expression: "function" },
@@ -9849,8 +9904,13 @@ var init_specs = __esm({
           "enumerator_list",
           "template_declaration",
           "linkage_specification",
+          // `namespace { … }` has no name, so it is no declaration of its own.
+          "namespace_definition",
           "preproc_ifdef",
-          "preproc_if"
+          "preproc_if",
+          "preproc_elif",
+          "preproc_elifdef",
+          "preproc_else"
         ]),
         exported: always,
         calls: { call_expression: "function", new_expression: "constructor" },
@@ -9956,7 +10016,17 @@ var init_specs = __esm({
         // nothing else, so a config script of `export` lines came back empty.
         defs: { function_definition: "function", declaration_command: "const" },
         // if/compound bodies carry guarded definitions (`if …; then f() { … }; fi`).
-        containers: /* @__PURE__ */ new Set(["program", "if_statement", "compound_statement"]),
+        // A loop is left out: what it exports is its working variable.
+        containers: /* @__PURE__ */ new Set([
+          "program",
+          "if_statement",
+          "elif_clause",
+          "else_clause",
+          "case_statement",
+          "case_item",
+          "list",
+          "compound_statement"
+        ]),
         // Shell has no visibility — every function is callable from outside.
         exported: always,
         // Every invocation is a `command` whose `name` field is a command_name
@@ -10034,7 +10104,7 @@ var init_specs = __esm({
         // ordinary macro CALLS, so every declaration in the language arrives as the
         // same `call` node and only its callee name says what it declares.
         defs: {},
-        containers: /* @__PURE__ */ new Set(["source", "do_block", "call", "stab_clause"]),
+        containers: /* @__PURE__ */ new Set(["source", "do_block", "else_block", "call", "stab_clause"]),
         // `defp`/`defmacrop`/`defguardp` are the private forms; everything else is
         // public.
         exported: (header) => !/^\s*def(p|macrop|guardp)\b/.test(header),
@@ -10178,7 +10248,18 @@ var init_specs = __esm({
         lang: "lua",
         defs: { function_declaration: "function" },
         // variable_declaration wraps `local x = function()` assignment statements.
-        containers: /* @__PURE__ */ new Set(["chunk", "variable_declaration"]),
+        containers: /* @__PURE__ */ new Set([
+          "chunk",
+          "variable_declaration",
+          "block",
+          "if_statement",
+          "elseif_statement",
+          "else_statement",
+          "for_statement",
+          "while_statement",
+          "repeat_statement",
+          "do_statement"
+        ]),
         exported: byNotLocal,
         // function_call's `name` is an identifier, a dot_index_expression
         // (table/field) or a method_index_expression (table/method) — the receiver
@@ -10965,11 +11046,11 @@ function extractAst(rel2, ext, content, opts = {}) {
             });
           }
           collectRelations(node, name2);
-          walkBody(node, bodyCtx(name2, kind, parentPath, ctx, nowExported));
+          walkBody(node, spec.unscoped?.has(type) ? ctx : bodyCtx(name2, kind, parentPath, ctx, nowExported));
           return;
         }
       }
-      collectRelations(node, qualifier ?? ctx.parent);
+      collectRelations(node, qualifier ?? (FUNCTION_KINDS.has(ctx.ownerKind ?? "") ? void 0 : ctx.parent));
       if (spec.containers.has(type)) {
         const forcePublic = ctx.forcePublic || spec.publicMembersIn?.[type]?.(node) === true;
         const entersFunction = FUNCTION_VALUE_TYPES.has(type);

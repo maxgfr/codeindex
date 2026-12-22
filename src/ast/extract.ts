@@ -922,14 +922,15 @@ export function extractAst(
             });
           }
           collectRelations(node, name);
-          walkBody(node, bodyCtx(name, kind, parentPath, ctx, nowExported));
+          walkBody(node, spec.unscoped?.has(type) ? ctx : bodyCtx(name, kind, parentPath, ctx, nowExported));
           return;
         }
       }
 
       // Not a named declaration: an `impl` block, a Ruby `include`, a Go
-      // embedded field. These state relations about their ENCLOSING type.
-      collectRelations(node, qualifier ?? ctx.parent);
+      // embedded field. These state relations about their ENCLOSING type; in a
+      // function's body there is none (Ruby's `def register(ext); include ext`).
+      collectRelations(node, qualifier ?? (FUNCTION_KINDS.has(ctx.ownerKind ?? "") ? undefined : ctx.parent));
 
       if (spec.containers.has(type)) {
         const forcePublic = ctx.forcePublic || spec.publicMembersIn?.[type]?.(node) === true;

@@ -67,6 +67,9 @@ export interface LangSpec {
   lang: string;
   defs: Record<string, string>;
   containers: Set<string>;
+  /** Declarations whose body names no parent: PHP's `namespace Foo { … }` holds
+   * its functions and classes the way `namespace Foo;` above them does. */
+  unscoped?: Set<string>;
   /**
    * `prefix` is the header up to the declared name — where every language here
    * but Solidity writes its visibility keyword. Rules that look for a keyword
@@ -304,6 +307,15 @@ const MAIN_GUARD = /^(__name__\s*==\s*(["'])__main__\2|(["'])__main__\3\s*==\s*_
 function underMainGuard(node: TSNode): boolean {
   for (let p = node.parent; p && p.type !== "module"; p = p.parent) {
     if (p.type === "if_statement" && MAIN_GUARD.test(p.childForFieldName("condition")?.text ?? "")) return true;
+  }
+  return false;
+}
+
+// A name a module- or class-level loop assigns is its working variable, rebound
+// on every turn: not a constant, unlike a function or a class declared there.
+function underLoop(node: TSNode): boolean {
+  for (let p = node.parent; p && p.type !== "class_definition"; p = p.parent) {
+    if (p.type === "for_statement" || p.type === "while_statement") return true;
   }
   return false;
 }
@@ -765,6 +777,9 @@ export const SPECS: Record<string, LangSpec> = {
       "with_statement",
       "match_statement",
       "case_clause",
+      // What a loop assigns is left out of the constants (see underLoop).
+      "for_statement",
+      "while_statement",
     ]),
     exported: byPyConvention,
     publicNames: pythonAll,
@@ -815,7 +830,7 @@ export const SPECS: Record<string, LangSpec> = {
       if (node.type !== "expression_statement") return [];
       const assign = node.namedChildren[0];
       if (!assign || assign.type !== "assignment") return [];
-      if (underMainGuard(node)) return [];
+      if (underMainGuard(node) || underLoop(node)) return [];
       // `a, b = 1, 2` and `a = b = 0` bind every name they list; an attribute
       // or subscript target (`self.x, y = …`) binds nothing here.
       const names: string[] = [];
@@ -916,8 +931,24 @@ export const SPECS: Record<string, LangSpec> = {
       "singleton_class",
       // The `{ … }` body of a class factory's block (see rubyFactoryKind).
       "block_body",
+      // Conditional definitions: `if RUBY_VERSION < …`, `rescue LoadError`.
+      "if",
+      "unless",
+      "elsif",
+      "else",
+      "then",
+      "begin",
+      "rescue",
+      "ensure",
+      "case",
+      "when",
+      // `included do … end`, `class_methods do … end`: the block's methods are
+      // declared for the module that opens it.
+      "call",
+      "do_block",
     ]),
-    sectionScopes: new Set(["singleton_class"]),
+    // A block opens its own section: a `private` above it does not reach in.
+    sectionScopes: new Set(["singleton_class", "do_block"]),
     exported: always,
     kindFrom: { assignment: rubyFactoryKind },
     nameFrom: { assignment: (node) => node.childForFieldName("left")?.text },
@@ -952,7 +983,11 @@ export const SPECS: Record<string, LangSpec> = {
     relationsFrom: {
       class: (node, ctx) => {
         if (!ctx.self) return [];
-        const to = readTypeName(node.childForFieldName("superclass"));
+        const superclass = node.childForFieldName("superclass");
+        // `class Point < Struct.new(:x)` extends what a call returns: no name
+        // here says which class, and `new` is not one.
+        if (superclass?.namedChildren.some((c) => c.type === "call")) return [];
+        const to = readTypeName(superclass);
         return to ? [rel("extends", ctx.self, to, node)] : [];
       },
       // `include Runnable` mixes a module in — Ruby's only `implements`. It is a
@@ -1227,7 +1262,32 @@ export const SPECS: Record<string, LangSpec> = {
       const_declaration: "const",
       namespace_definition: "namespace",
     },
-    containers: new Set(["declaration_list", "enum_declaration_list", "program"]),
+    containers: new Set([
+      "declaration_list",
+      "enum_declaration_list",
+      "program",
+      // `namespace Foo { … }`, whose body is a compound_statement.
+      "namespace_definition",
+      // Conditional definitions: the `if (! function_exists('x')) { … }` every
+      // helpers file is made of, in both the brace and the colon form.
+      "compound_statement",
+      "colon_block",
+      "if_statement",
+      "else_if_clause",
+      "else_clause",
+      "try_statement",
+      "catch_clause",
+      "finally_clause",
+      "foreach_statement",
+      "for_statement",
+      "while_statement",
+      "do_statement",
+      "switch_statement",
+      "switch_block",
+      "case_statement",
+      "default_statement",
+    ]),
+    unscoped: new Set(["namespace_definition"]),
     // PHP has real visibility keywords, so `always` was throwing away a fact the
     // source states outright — a `private function` read as part of the API.
     exported: byNotPrivate,
@@ -1297,6 +1357,9 @@ export const SPECS: Record<string, LangSpec> = {
       "linkage_specification",
       "preproc_ifdef",
       "preproc_if",
+      "preproc_elif",
+      "preproc_elifdef",
+      "preproc_else",
     ]),
     exported: always,
     calls: { call_expression: "function" },
@@ -1346,8 +1409,13 @@ export const SPECS: Record<string, LangSpec> = {
       "enumerator_list",
       "template_declaration",
       "linkage_specification",
+      // `namespace { … }` has no name, so it is no declaration of its own.
+      "namespace_definition",
       "preproc_ifdef",
       "preproc_if",
+      "preproc_elif",
+      "preproc_elifdef",
+      "preproc_else",
     ]),
     exported: always,
     calls: { call_expression: "function", new_expression: "constructor" },
@@ -1466,7 +1534,17 @@ export const SPECS: Record<string, LangSpec> = {
     // nothing else, so a config script of `export` lines came back empty.
     defs: { function_definition: "function", declaration_command: "const" },
     // if/compound bodies carry guarded definitions (`if …; then f() { … }; fi`).
-    containers: new Set(["program", "if_statement", "compound_statement"]),
+    // A loop is left out: what it exports is its working variable.
+    containers: new Set([
+      "program",
+      "if_statement",
+      "elif_clause",
+      "else_clause",
+      "case_statement",
+      "case_item",
+      "list",
+      "compound_statement",
+    ]),
     // Shell has no visibility — every function is callable from outside.
     exported: always,
     // Every invocation is a `command` whose `name` field is a command_name
@@ -1555,7 +1633,7 @@ export const SPECS: Record<string, LangSpec> = {
     // ordinary macro CALLS, so every declaration in the language arrives as the
     // same `call` node and only its callee name says what it declares.
     defs: {},
-    containers: new Set(["source", "do_block", "call", "stab_clause"]),
+    containers: new Set(["source", "do_block", "else_block", "call", "stab_clause"]),
     // `defp`/`defmacrop`/`defguardp` are the private forms; everything else is
     // public.
     exported: (header) => !/^\s*def(p|macrop|guardp)\b/.test(header),
@@ -1728,7 +1806,18 @@ export const SPECS: Record<string, LangSpec> = {
     lang: "lua",
     defs: { function_declaration: "function" },
     // variable_declaration wraps `local x = function()` assignment statements.
-    containers: new Set(["chunk", "variable_declaration"]),
+    containers: new Set([
+      "chunk",
+      "variable_declaration",
+      "block",
+      "if_statement",
+      "elseif_statement",
+      "else_statement",
+      "for_statement",
+      "while_statement",
+      "repeat_statement",
+      "do_statement",
+    ]),
     exported: byNotLocal,
     // function_call's `name` is an identifier, a dot_index_expression
     // (table/field) or a method_index_expression (table/method) — the receiver

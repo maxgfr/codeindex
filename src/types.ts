@@ -125,7 +125,13 @@ export const SCHEMA_VERSION = 5;
 // v25: a callee computed from a key or held by a variable (`this[kind](x)`,
 // `HANDLERS[kind]()`, PHP's `$callback()`, a shell's `$cmd arg`) is no longer
 // recorded as a call to a function named after the key or the variable.
-export const EXTRACTOR_VERSION = 25;
+// v26: declarations inside a statement or an unnamed namespace, in the languages
+// whose walk stopped above them: PHP (`namespace Foo { … }`, `if (! function_exists
+// ('x')) { … }`), Ruby (`if`, `rescue`, `included do`), Lua and shell branches,
+// C/C++ `#else`, C++ `namespace { … }`, Python loops, Elixir `else`. A Ruby
+// `include` in a method body no longer makes the method implement the module,
+// nor `class X < Struct.new(…)` extend `new`.
+export const EXTRACTOR_VERSION = 26;
 
 // The receiver of a call made ON something that has no simple name: a literal,
 // a subscript, a parenthesised expression, the result of a constructor. It says
