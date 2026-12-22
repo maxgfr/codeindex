@@ -357,6 +357,22 @@ function verifyEdit(
       const parts = [lost.length ? `lost ${show(lost, expected)}` : "", gained.length ? `gained ${show(gained, actual)}` : ""];
       warnings.push(`the edit changed declarations outside lines ${a}-${newEnd}: ${parts.filter(Boolean).join("; ")}`);
     }
+    // Whole lines are replaced: another declaration that begins or ends the
+    // target's own first or last line goes with it, unless the new text has it.
+    if (target) {
+      const id = (s: CodeSymbol): string => `${s.kind} ${qualified(s)}`;
+      const written = new Set(after.symbols.filter((s) => s.line >= a && s.line <= newEnd).map(id));
+      const dropped = before.symbols.filter(
+        (s) =>
+          (s.line === a || s.line === oldEnd) &&
+          !REFERENCE_KINDS.has(s.kind) &&
+          s.parent !== target.name &&
+          qualified(s) !== qualified(target) &&
+          !qualified(s).startsWith(`${qualified(target)}/`) &&
+          !written.has(id(s)),
+      );
+      if (dropped.length) warnings.push(`lines ${a}-${oldEnd} also declared ${dropped.map((s) => `${qualified(s)} (${s.kind})`).join(", ")}, which the new text does not`);
+    }
     if (target && !after.symbols.some((s) => s.line >= a && s.line <= newEnd && s.name === target.name && qualified(s) === qualified(target))) {
       warnings.push(`"${qualified(target)}" is no longer declared in lines ${a}-${newEnd}`);
     }

@@ -230,6 +230,20 @@ describe("post-edit verification", () => {
     expect(read(root, "app.py")).toBe(py);
   });
 
+  it("says which other declaration the replaced lines held, and refuses under strict", () => {
+    const src = "export function first() {} export function second() {}\nexport class A { m() {} }\nexport function a() {\n} export const last = 1;\n";
+    const root = repo({ "one.ts": src });
+    const body = "export function first() { return 1; }";
+    expect(() => replaceSymbolBody(scanRepo(root), "first", body, undefined, { strict: true })).toThrow(/nothing written: lines 1-1 also declared second \(function\), which the new text does not/);
+    expect(() => replaceSymbolBody(scanRepo(root), "a", "export function a() {}", undefined, { strict: true })).toThrow(/lines 3-4 also declared last \(/);
+    expect(read(root, "one.ts")).toBe(src);
+    // Kept by the new text, or a part of what is replaced: nothing is lost.
+    replaceSymbolBody(scanRepo(root), "first", `${body} export function second() {}`, undefined, { strict: true });
+    replaceSymbolBody(scanRepo(root), "A", "export class A {}", undefined, { strict: true });
+    expect(read(root, "one.ts")).toBe(src.replace("first() {}", "first() { return 1; }").replace("A { m() {} }", "A {}"));
+    expect(replaceSymbolBody(scanRepo(root), "first", body).warnings).toEqual(["lines 1-1 also declared second (function), which the new text does not"]);
+  });
+
   it("reports new syntax errors, but not ones the file already had", () => {
     const src = "export function a(): number {\n  return 1;\n}\n\nexport function b(): number {\n  return 2;\n}\n";
     const root = repo({ "x.ts": src });

@@ -18098,6 +18098,14 @@ function verifyEdit(rel2, ext, before, oldText, newText, edit) {
       const parts2 = [lost.length ? `lost ${show(lost, expected)}` : "", gained.length ? `gained ${show(gained, actual)}` : ""];
       warnings.push(`the edit changed declarations outside lines ${a}-${newEnd}: ${parts2.filter(Boolean).join("; ")}`);
     }
+    if (target) {
+      const id = (s) => `${s.kind} ${qualified(s)}`;
+      const written = new Set(after.symbols.filter((s) => s.line >= a && s.line <= newEnd).map(id));
+      const dropped = before.symbols.filter(
+        (s) => (s.line === a || s.line === oldEnd) && !REFERENCE_KINDS6.has(s.kind) && s.parent !== target.name && qualified(s) !== qualified(target) && !qualified(s).startsWith(`${qualified(target)}/`) && !written.has(id(s))
+      );
+      if (dropped.length) warnings.push(`lines ${a}-${oldEnd} also declared ${dropped.map((s) => `${qualified(s)} (${s.kind})`).join(", ")}, which the new text does not`);
+    }
     if (target && !after.symbols.some((s) => s.line >= a && s.line <= newEnd && s.name === target.name && qualified(s) === qualified(target))) {
       warnings.push(`"${qualified(target)}" is no longer declared in lines ${a}-${newEnd}`);
     }
