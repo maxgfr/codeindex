@@ -13,6 +13,9 @@ import { fileURLToPath } from "node:url";
 import { sha1 } from "../src/hash.js";
 import { freshArtifacts, readFreshness } from "../src/freshness.js";
 import { getArtifacts } from "../src/mcp/session.js";
+import { parseLinkTargets, renderLinkTargets, type LinkTargets } from "../src/link-targets.js";
+import { buildResolveContext, resolveDocLink } from "../src/resolve.js";
+import { scanRepo } from "../src/scan.js";
 import type { Graph } from "../src/types.js";
 import { readPersistedIndex } from "../src/preload.js";
 
@@ -233,6 +236,46 @@ describe("a file outside the index that a document links to", { timeout: 60_000 
       expect(dangling(graphOf(repo))).toHaveLength(1);
       expect(index(repo)).not.toContain("unchanged");
     }
+  });
+
+  // Links whose recorded path is not simply the one written.
+  const ODD_LINKS = [
+    "%2F", "%2Fa", "%2F%2Fa", "%2Fassets/logo.png", "%2e", "%2e/a", "%2e%2e/a", "a%00b", "%", "100%/a", "a%2F..%2F..%2Fb",
+    "a%2F..%2Fb", "missing/", "assets/", "%2Fmissing%2F", "a\\b", "\\a", "a%5Cb", "%5Ca", "é/ü.png", "%C3%A9.png", "%FF", "/", "/a", "...", "%2e%2e%2e/a",
+  ];
+
+  it("is recorded as a path its own reader accepts, however the link spells it", () => {
+    const repo = linkedRepo();
+    const scan = scanRepo(repo);
+    for (const from of ["LINKS.md", "docs/deep/x.md"])
+      for (const link of ODD_LINKS) {
+        const answers: LinkTargets = new Map();
+        resolveDocLink(from, link, { ...buildResolveContext(scan), linkTargets: answers });
+        expect(parseLinkTargets(JSON.parse(JSON.stringify(renderLinkTargets(answers)))), `${link} from ${from}`).toEqual(answers);
+      }
+  });
+
+  it("is read from the repository root when the slash is percent-encoded, as when it is written", () => {
+    const repo = linkedRepo();
+    const ask = (link: string): { kind: string; asked: string[] } => {
+      const linkTargets: LinkTargets = new Map();
+      const { kind } = resolveDocLink("docs/deep/x.md", link, { ...buildResolveContext(scanRepo(repo)), linkTargets });
+      return { kind, asked: [...linkTargets].filter(([, exists]) => exists).map(([path]) => path) };
+    };
+    expect(ask("%2Fassets/logo.png")).toEqual({ kind: "external", asked: ["assets/logo.png"] });
+    expect(ask("%2F%2Fassets/logo.png")).toEqual({ kind: "external", asked: ["assets/logo.png"] });
+    expect(ask("%2FLINKS.md")).toEqual({ kind: "resolved", asked: [] });
+    // The root itself is no file to ask about.
+    rmSync(join(repo, "README.md"), { force: true });
+    expect(ask("%2F")).toEqual({ ...ask("/"), asked: [] });
+  });
+
+  it.each(ODD_LINKS)("leaves the index fresh when a document links to %j", (link) => {
+    const repo = linkedRepo();
+    writeFileSync(join(repo, "LINKS.md"), `# Links\n\n![l](${link})\n\n[l](${link})\n`);
+    index(repo);
+    expect(stale(repo)).toEqual([]);
+    expect(index(repo)).toContain("(unchanged — artifacts reused)");
   });
 
   it("is asked for again by a session, whether it built the graph or read it", () => {

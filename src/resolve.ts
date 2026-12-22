@@ -989,15 +989,17 @@ function firstExisting(ctx: ResolveContext, candidates: string[]): string | unde
 // Markdown relative link → a real file. Strips anchors/queries; probes .md/.mdx
 // and directory README/index. External/anchor targets return `external`.
 export function resolveDocLink(fromRel: string, spec: string, ctx: ResolveContext): Resolution {
-  let target = spec.split("#")[0]!.split("?")[0]!;
+  const target = spec.split("#")[0]!.split("?")[0]!;
   if (!target) return { kind: "external" }; // pure in-page anchor
   if (target.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(target)) return { kind: "external" };
   // A leading "/" is repo-root-relative — how GitHub/GitLab render
   // `[bench](/BENCHMARKS.md)` — not relative to the linking file's dir.
-  const rooted = target.startsWith("/");
-  const base = rooted || !fromRel.includes("/") ? "" : posix.dirname(fromRel);
-  let p = norm(posix.join(base, rooted ? target.slice(1) : target));
-  if (p === ".") p = ""; // the repo root itself (`/`, or `./` from a root doc)
+  const at = (path: string): string => {
+    const base = path.startsWith("/") || !fromRel.includes("/") ? "" : posix.dirname(fromRel);
+    const q = norm(posix.join(base, path.replace(/^\/+/, "")));
+    return q === "." ? "" : q; // the repo root itself (`/`, or `./` from a root doc)
+  };
+  const p = at(target);
   if (p.startsWith("..")) return { kind: "dangling", reason: "escapes-repo-root" };
   const probes = (q: string): string[] => [
     q, q + ".md", q + ".mdx",
@@ -1005,10 +1007,11 @@ export function resolveDocLink(fromRel: string, spec: string, ctx: ResolveContex
     posix.join(q, "index.md"), posix.join(q, "index.mdx"),
   ];
   // A URL path is percent-encoded (`my%20file.md`): the file is probed as
-  // written, then decoded.
+  // written, then decoded. The link is what is decoded, before it is placed:
+  // `%2Fa.png` is rooted like `/a.png`.
   let decoded = p;
   try {
-    decoded = norm(decodeURIComponent(p));
+    decoded = at(decodeURIComponent(target));
   } catch {
     // a lone "%": not an encoding, keep the text as written
   }
@@ -1019,7 +1022,7 @@ export function resolveDocLink(fromRel: string, spec: string, ctx: ResolveContex
   if (hit) return { kind: "resolved", target: hit };
   // A link to a real directory (even one without a README/index) is valid — it's
   // just not a file-node edge. Don't cry "broken link".
-  if (!p || ctx.dirSet.has(p)) return { kind: "external" };
+  if ([p, decoded].some((q) => !q || ctx.dirSet.has(q))) return { kind: "external" };
   // Nor to a file that exists but is not indexed — an image, a PDF, a file the
   // walk skips: no node to link to, and nothing broken. Every `![…](x.png)`
   // of a README read as a missing target.

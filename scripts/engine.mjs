@@ -13306,13 +13306,15 @@ function firstExisting(ctx, candidates) {
   return void 0;
 }
 function resolveDocLink(fromRel, spec, ctx) {
-  let target = spec.split("#")[0].split("?")[0];
+  const target = spec.split("#")[0].split("?")[0];
   if (!target) return { kind: "external" };
   if (target.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(target)) return { kind: "external" };
-  const rooted = target.startsWith("/");
-  const base = rooted || !fromRel.includes("/") ? "" : posix2.dirname(fromRel);
-  let p = norm(posix2.join(base, rooted ? target.slice(1) : target));
-  if (p === ".") p = "";
+  const at = (path) => {
+    const base = path.startsWith("/") || !fromRel.includes("/") ? "" : posix2.dirname(fromRel);
+    const q = norm(posix2.join(base, path.replace(/^\/+/, "")));
+    return q === "." ? "" : q;
+  };
+  const p = at(target);
   if (p.startsWith("..")) return { kind: "dangling", reason: "escapes-repo-root" };
   const probes = (q) => [
     q,
@@ -13325,13 +13327,13 @@ function resolveDocLink(fromRel, spec, ctx) {
   ];
   let decoded = p;
   try {
-    decoded = norm(decodeURIComponent(p));
+    decoded = at(decodeURIComponent(target));
   } catch {
   }
   if (decoded.startsWith("..")) return { kind: "dangling", reason: "escapes-repo-root" };
   const hit = firstExisting(ctx, decoded === p ? probes(p) : [...probes(p), ...probes(decoded)]);
   if (hit) return { kind: "resolved", target: hit };
-  if (!p || ctx.dirSet.has(p)) return { kind: "external" };
+  if ([p, decoded].some((q) => !q || ctx.dirSet.has(q))) return { kind: "external" };
   if (ctx.root && [p, decoded].some((q) => linkTargetExists(ctx.root, q, ctx.linkTargets))) return { kind: "external" };
   return { kind: "dangling", reason: "missing-target" };
 }
