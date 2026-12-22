@@ -438,6 +438,10 @@ interface WalkCtx {
   funcDepth: number;
   /** Current visibility section (C++ `private:`, Ruby bare `private`). */
   sectionPublic: boolean;
+  /** Inside a scope no other file can name (C++ `namespace { … }`), at any depth. */
+  internal?: boolean;
+  /** The names declared local so far, in this block and those around it (Lua). */
+  locals?: { names: Set<string>; up?: WalkCtx["locals"] };
 }
 
 // Extract declared symbols from one file via its committed grammar. Returns
@@ -520,7 +524,10 @@ export function extractAst(
     // an explicit `private` beats an enclosing `export`, and an interface/trait
     // member wins over a missing keyword it is not allowed to write.
     const visibilityOf = (node: TSNode, header: string, name: string, ctx: WalkCtx): boolean => {
-      if (ctx.inFunctionBody) return false;
+      if (ctx.inFunctionBody || ctx.internal) return false;
+      // Defined in a block for a local of an enclosing one. Beside its own
+      // `local`, a module's function is most often what the module returns.
+      for (let l = ctx.locals?.up; l; l = l.up) if (l.names.has(name)) return false;
       if (spec.privateMember?.(node) === true) return false;
       if (spec.publicMember?.(node) === true) return true;
       if (!ctx.sectionPublic) return false;
@@ -539,7 +546,10 @@ export function extractAst(
     const walkChildren = (container: TSNode, ctx: WalkCtx): void => {
       let sectionPublic = ctx.sectionPublic;
       const bareKind = spec.bareMembers?.[container.type];
+      // Each block opens a scope; `local x = …`, walked as a container, does not.
+      if (spec.localNames && !spec.localNames(container).length) ctx = { ...ctx, locals: { names: new Set(), up: ctx.locals } };
       for (const c of container.namedChildren) {
+        if (spec.localNames) for (const name of spec.localNames(c)) ctx.locals!.names.add(name);
         if (spec.sectionVisibility) {
           const flip = spec.sectionVisibility(c);
           if (flip !== undefined) {
@@ -612,6 +622,7 @@ export function extractAst(
         inFunctionBody: ctx.inFunctionBody || entersFunction,
         funcDepth: ctx.funcDepth + (entersFunction ? 1 : 0),
         sectionPublic: true,
+        internal: ctx.internal,
       };
     };
 
@@ -625,7 +636,10 @@ export function extractAst(
     // get its body walked twice and emit every member twice.
     const walkBody = (node: TSNode, ctx: WalkCtx): void => {
       const holder = spec.bodyFrom?.[node.type]?.(node);
-      if (holder) return walkBody(holder, ctx);
+      // A holder that is itself a container IS the body: Ruby's `Struct.new(:x)
+      // do … end`. Looking for one among its children would take a call in it
+      // (`include Comparable`) for the body, and skip the methods beside it.
+      if (holder) return spec.containers.has(holder.type) ? walkChildren(holder, ctx) : walkBody(holder, ctx);
       let descended = false;
       for (const c of node.namedChildren) {
         if (!spec.containers.has(c.type)) continue;
@@ -835,7 +849,7 @@ export function extractAst(
             ...(parent ? { parent } : {}),
             signature: header,
             ...(doc ? { doc } : {}),
-            exported: visibilityOf(node, header, member.name, { ...ctx, exported: nowExported }),
+            exported: visibilityOf(node, header, member.name, { ...ctx, exported: nowExported, locals: member.table ? undefined : ctx.locals }),
             lang,
           });
         }
@@ -917,7 +931,8 @@ export function extractAst(
               ...(parentPath && parentPath !== parent ? { parentPath } : {}),
               signature: header,
               ...(doc ? { doc } : {}),
-              exported: visibilityOf(node, header, each, { ...ctx, exported: nowExported }),
+              // `function M.x()` sets a field, whatever local is called `x`.
+              exported: visibilityOf(node, header, each, { ...ctx, exported: nowExported, locals: qualifier ? undefined : ctx.locals }),
               lang,
             });
           }
@@ -948,6 +963,7 @@ export function extractAst(
           funcDepth: ctx.funcDepth + (entersFunction ? 1 : 0),
           ...(qualifier ? { parent: qualifier, parentPath: qualifier, ownerKind: "type" } : {}),
           ...(spec.sectionScopes?.has(type) ? { sectionPublic: true } : {}),
+          ...(spec.internalScope?.(node, ext) ? { internal: true } : {}),
         });
       }
     };

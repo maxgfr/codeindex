@@ -1024,3 +1024,27 @@ describe("a computed callee calls nothing the source names", () => {
     });
   }
 });
+
+// `namespace { … }` gives internal linkage: a homonym in another file is what
+// a call from outside means, and with none there is nothing to bind.
+describe("a C++ declaration in an unnamed namespace", () => {
+  it("is called from its own file, and from one that includes it, only", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-anon-"));
+    const files: Record<string, string> = {
+      "dump.cc": "namespace {\nclass Reporter {\n public:\n  void Corruption() {}\n};\nvoid helper() {}\n}\nvoid dump() { helper(); }\n",
+      "detail.h": "namespace {\nvoid inlined() {}\n}\n",
+      "user.cc": '#include "detail.h"\nvoid use(Status s) {\n  s.Corruption();\n  helper();\n  inlined();\n}\n',
+    };
+    try {
+      for (const [rel, src] of Object.entries(files)) writeFileSync(join(dir, rel), src);
+      const local = scanRepo(dir);
+      const edges = buildSymbolGraph(local, importPairsFor(local))
+        .edges.filter((e) => e.kind === "calls")
+        .map((e) => `${e.from} -> ${e.to}`)
+        .sort();
+      expect(edges).toEqual(["dump.cc#dump -> dump.cc#helper", "user.cc#use -> detail.h#inlined"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

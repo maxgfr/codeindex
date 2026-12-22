@@ -77,6 +77,42 @@ describe("a declaration inside a statement is indexed", () => {
     expect(extract(".rb", "def f\n  if x\n    HIT = 1\n  end\nend\n").symbols.map((s) => s.name)).toEqual(["f"]);
   });
 
+  const shown = (ext: string, src: string) =>
+    extract(ext, src).symbols.map((s) => `${s.parent ? `${s.parent}.` : ""}${s.name}${s.exported ? "" : " (private)"}`);
+
+  it("a Ruby class factory keeps the methods beside a call in its block", () => {
+    for (const open of ["Struct.new(:x) do", "Class.new(Base) do"])
+      expect(shown(".rb", `Point = ${open}\n  include Comparable\n  attr_reader :y\n  def norm; end\n  if x\n    def alt; end\n  end\nend\n`)).toEqual([
+        "Point",
+        "Point.y",
+        "Point.norm",
+        "Point.alt",
+      ]);
+  });
+
+  it("nothing in an unnamed C++ namespace is visible to another file, at any depth", () => {
+    expect(shown(".cpp", "namespace {\nvoid f() {}\nclass K {\n public:\n  void g();\n};\nnamespace n { void h() {} }\n}\nnamespace m { void i() {} }\n")).toEqual([
+      "f (private)",
+      "K (private)",
+      "K.g (private)",
+      "n (private)",
+      "n.h (private)",
+      "m",
+      "m.i",
+    ]);
+  });
+
+  it("a Lua function defined in a block for an outer local is that local", () => {
+    expect(shown(".lua", "local decode\ndo\n  function decode() end\n  function M.decode() end\n  function other() end\nend\n")).toEqual([
+      "decode (private)",
+      "M.decode",
+      "other",
+    ]);
+    expect(shown(".lua", "local a, b\nif x then\n  b = function() end\nend\n")).toEqual(["b (private)"]);
+    // Beside its `local`, it stays what the module most often returns.
+    expect(shown(".lua", "local sort = function() end\nreturn sort\n")).toEqual(["sort"]);
+  });
+
   it("PHP's two namespace forms name their declarations alike", () => {
     const seen = (src: string) => extract(".php", src).symbols.map((s) => [s.name, s.parent, s.exported]);
     const body = "function f() {}\nclass C { function m() {} }\n";

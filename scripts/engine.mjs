@@ -9912,6 +9912,9 @@ var init_specs = __esm({
           "preproc_elifdef",
           "preproc_else"
         ]),
+        // An unnamed namespace has internal linkage: a source file keeps it to
+        // itself, while a header's is part of every file that includes it.
+        internalScope: (node, ext) => node.type === "namespace_definition" && /^\.c/.test(ext) && !node.childForFieldName("name"),
         exported: always,
         calls: { call_expression: "function", new_expression: "constructor" },
         typeCalls: "plain",
@@ -10261,6 +10264,13 @@ var init_specs = __esm({
           "do_statement"
         ]),
         exported: byNotLocal,
+        // `local decode; do function decode() … end end` defines the local.
+        localNames: (node) => {
+          if (node.type !== "variable_declaration") return [];
+          const held = node.namedChildren.find((c2) => c2.type === "assignment_statement") ?? node;
+          const names = held.namedChildren.find((c2) => c2.type === "variable_list")?.namedChildren ?? [];
+          return names.filter((n) => n.type === "identifier").map((n) => n.text);
+        },
         // function_call's `name` is an identifier, a dot_index_expression
         // (table/field) or a method_index_expression (table/method) — the receiver
         // is the `table` field in both qualified forms.
@@ -10742,7 +10752,8 @@ function extractAst(rel2, ext, content, opts = {}) {
       }
     };
     const visibilityOf = (node, header, name2, ctx) => {
-      if (ctx.inFunctionBody) return false;
+      if (ctx.inFunctionBody || ctx.internal) return false;
+      for (let l = ctx.locals?.up; l; l = l.up) if (l.names.has(name2)) return false;
       if (spec.privateMember?.(node) === true) return false;
       if (spec.publicMember?.(node) === true) return true;
       if (!ctx.sectionPublic) return false;
@@ -10755,7 +10766,9 @@ function extractAst(rel2, ext, content, opts = {}) {
     const walkChildren = (container, ctx) => {
       let sectionPublic = ctx.sectionPublic;
       const bareKind = spec.bareMembers?.[container.type];
+      if (spec.localNames && !spec.localNames(container).length) ctx = { ...ctx, locals: { names: /* @__PURE__ */ new Set(), up: ctx.locals } };
       for (const c2 of container.namedChildren) {
+        if (spec.localNames) for (const name2 of spec.localNames(c2)) ctx.locals.names.add(name2);
         if (spec.sectionVisibility) {
           const flip = spec.sectionVisibility(c2);
           if (flip !== void 0) {
@@ -10817,12 +10830,13 @@ function extractAst(rel2, ext, content, opts = {}) {
         forcePublic: PUBLIC_MEMBER_KINDS.has(kind),
         inFunctionBody: ctx.inFunctionBody || entersFunction,
         funcDepth: ctx.funcDepth + (entersFunction ? 1 : 0),
-        sectionPublic: true
+        sectionPublic: true,
+        internal: ctx.internal
       };
     };
     const walkBody = (node, ctx) => {
       const holder = spec.bodyFrom?.[node.type]?.(node);
-      if (holder) return walkBody(holder, ctx);
+      if (holder) return spec.containers.has(holder.type) ? walkChildren(holder, ctx) : walkBody(holder, ctx);
       let descended = false;
       for (const c2 of node.namedChildren) {
         if (!spec.containers.has(c2.type)) continue;
@@ -10991,7 +11005,7 @@ function extractAst(rel2, ext, content, opts = {}) {
             ...parent ? { parent } : {},
             signature: header,
             ...doc ? { doc } : {},
-            exported: visibilityOf(node, header, member.name, { ...ctx, exported: nowExported }),
+            exported: visibilityOf(node, header, member.name, { ...ctx, exported: nowExported, locals: member.table ? void 0 : ctx.locals }),
             lang
           });
         }
@@ -11041,7 +11055,8 @@ function extractAst(rel2, ext, content, opts = {}) {
               ...parentPath && parentPath !== parent ? { parentPath } : {},
               signature: header,
               ...doc ? { doc } : {},
-              exported: visibilityOf(node, header, each, { ...ctx, exported: nowExported }),
+              // `function M.x()` sets a field, whatever local is called `x`.
+              exported: visibilityOf(node, header, each, { ...ctx, exported: nowExported, locals: qualifier ? void 0 : ctx.locals }),
               lang
             });
           }
@@ -11061,7 +11076,8 @@ function extractAst(rel2, ext, content, opts = {}) {
           inFunctionBody: ctx.inFunctionBody || entersFunction,
           funcDepth: ctx.funcDepth + (entersFunction ? 1 : 0),
           ...qualifier ? { parent: qualifier, parentPath: qualifier, ownerKind: "type" } : {},
-          ...spec.sectionScopes?.has(type) ? { sectionPublic: true } : {}
+          ...spec.sectionScopes?.has(type) ? { sectionPublic: true } : {},
+          ...spec.internalScope?.(node, ext) ? { internal: true } : {}
         });
       }
     };

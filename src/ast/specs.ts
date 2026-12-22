@@ -70,6 +70,11 @@ export interface LangSpec {
   /** Declarations whose body names no parent: PHP's `namespace Foo { … }` holds
    * its functions and classes the way `namespace Foo;` above them does. */
   unscoped?: Set<string>;
+  /** Whether a container hides what it holds from every other file. */
+  internalScope?: (node: TSNode, ext: string) => boolean;
+  /** The names a statement declares local to its block, for a language where a
+   * later definition assigns to them without saying so (Lua). */
+  localNames?: (node: TSNode) => string[];
   /**
    * `prefix` is the header up to the declared name — where every language here
    * but Solidity writes its visibility keyword. Rules that look for a keyword
@@ -1417,6 +1422,9 @@ export const SPECS: Record<string, LangSpec> = {
       "preproc_elifdef",
       "preproc_else",
     ]),
+    // An unnamed namespace has internal linkage: a source file keeps it to
+    // itself, while a header's is part of every file that includes it.
+    internalScope: (node, ext) => node.type === "namespace_definition" && /^\.c/.test(ext) && !node.childForFieldName("name"),
     exported: always,
     calls: { call_expression: "function", new_expression: "constructor" },
     typeCalls: "plain",
@@ -1819,6 +1827,13 @@ export const SPECS: Record<string, LangSpec> = {
       "do_statement",
     ]),
     exported: byNotLocal,
+    // `local decode; do function decode() … end end` defines the local.
+    localNames: (node) => {
+      if (node.type !== "variable_declaration") return [];
+      const held = node.namedChildren.find((c) => c.type === "assignment_statement") ?? node;
+      const names = held.namedChildren.find((c) => c.type === "variable_list")?.namedChildren ?? [];
+      return names.filter((n) => n.type === "identifier").map((n) => n.text);
+    },
     // function_call's `name` is an identifier, a dot_index_expression
     // (table/field) or a method_index_expression (table/method) — the receiver
     // is the `table` field in both qualified forms.
