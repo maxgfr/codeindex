@@ -320,3 +320,32 @@ describe("import edges end to end", () => {
     expect(importEdges(root)).toEqual([]);
   });
 });
+
+describe("Go import scan", () => {
+  it("reads the import declarations, not the examples in comments and strings", () => {
+    const src = [
+      "/*",
+      "Package p does things.",
+      "",
+      '\timport "example.com/p"',
+      "*/",
+      'package p // import "example.com/p"',
+      "",
+      'import "fmt" // printing',
+      '/* gone */ import alias "example.com/one"',
+      "import ( // grouped",
+      '\t"os"',
+      '\t// "example.com/off"',
+      "\t/*",
+      '\t"example.com/off2"',
+      "\t*/",
+      '\t_ "example.com/two" /* side effects */',
+      ")",
+      "",
+      "const tmpl = `",
+      'import "example.com/generated"',
+      "`",
+    ].join("\n");
+    expect(specs(".go", src)).toEqual(["fmt", "example.com/one", "os", "example.com/two"]);
+  });
+});

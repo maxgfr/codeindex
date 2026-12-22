@@ -21,7 +21,7 @@ var init_types = __esm({
     "use strict";
     ENGINE_VERSION = "2.32.5";
     SCHEMA_VERSION = 5;
-    EXTRACTOR_VERSION = 28;
+    EXTRACTOR_VERSION = 29;
     UNNAMED_RECEIVER = "?";
   }
 });
@@ -2597,8 +2597,23 @@ function extractImports(ext, content) {
   } else if (ext === ".go") {
     const lines = content.split(/\r?\n/);
     let inBlock = false;
+    let inComment = false;
     for (const line2 of lines) {
-      const t = line2.trim();
+      let code = line2;
+      if (inComment) {
+        const end = code.indexOf("*/");
+        if (end < 0) continue;
+        inComment = false;
+        code = code.slice(end + 2);
+      }
+      code = code.replace(/\/\*.*?\*\/|\/\/.*$/g, " ");
+      const open = code.indexOf("/*");
+      if (open >= 0) {
+        inComment = true;
+        code = code.slice(0, open);
+      }
+      const t = code.trim();
+      if (!inBlock && /^(?:func|type|var|const)\b/.test(t)) break;
       if (inBlock) {
         if (t === ")") {
           inBlock = false;

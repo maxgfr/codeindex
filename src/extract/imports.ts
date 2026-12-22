@@ -627,8 +627,27 @@ export function extractImports(ext: string, content: string): RawRef[] {
   } else if (ext === ".go") {
     const lines = content.split(/\r?\n/);
     let inBlock = false;
+    let inComment = false;
     for (const line of lines) {
-      const t = line.trim();
+      // A package's doc comment shows how to import it: `import "…"` in one is
+      // an example, and a commented-out line of a block imports nothing.
+      let code = line;
+      if (inComment) {
+        const end = code.indexOf("*/");
+        if (end < 0) continue;
+        inComment = false;
+        code = code.slice(end + 2);
+      }
+      code = code.replace(/\/\*.*?\*\/|\/\/.*$/g, " ");
+      const open = code.indexOf("/*");
+      if (open >= 0) {
+        inComment = true;
+        code = code.slice(0, open);
+      }
+      const t = code.trim();
+      // Imports come before every other declaration; an `import` further down
+      // is text in a raw string.
+      if (!inBlock && /^(?:func|type|var|const)\b/.test(t)) break;
       if (inBlock) {
         if (t === ")") {
           inBlock = false;

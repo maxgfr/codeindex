@@ -136,7 +136,9 @@ export const SCHEMA_VERSION = 5;
 // shell's `my-fn`. Only ASCII words were recorded, so those had no callers.
 // v28: PHP's `require`/`include` is read where an expression starts, no longer
 // inside a string or a comment (`'require', 'x'`, `"composer require " . 'x'`).
-export const EXTRACTOR_VERSION = 28;
+// v29: a Go import is read from the import declarations alone, no longer from
+// the example in a package's doc comment or from a raw string.
+export const EXTRACTOR_VERSION = 29;
 
 // The receiver of a call made ON something that has no simple name: a literal,
 // a subscript, a parenthesised expression, the result of a constructor. It says
