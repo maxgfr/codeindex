@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
@@ -62,6 +62,12 @@ it("reports a file over the size cap by what it is, and by its size only when a 
   // An inventory that opts these kinds in still meets the cap.
   const inventory = run({ maxFileBytes: 100, includeBinary: true, includeLockfiles: true, includeMinified: true, includeFileSymlinks: true });
   expect(inventory.skips).toEqual({ ...Object.fromEntries(Object.keys(byKind).map(k => [k, "over-max-bytes"])), "foreign.ts": "symlink-outside-root", "notes.txt": "over-max-bytes" });
+  // Nor would a larger cap index a file this process cannot read, by its name
+  // or through a link (root reads any).
+  if (process.getuid?.()) {
+    chmodSync(join(root, "notes.txt"), 0o000);
+    expect(run({ maxFileBytes: 100 })).toEqual({ skips: { ...byKind, "alias.txt": "unreadable", "notes.txt": "unreadable" }, oversized: undefined, files: [] });
+  }
 });
 
 it("prunes consumer output before entering it and applies file filters before the cap", () => {

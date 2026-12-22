@@ -563,7 +563,9 @@ name, and a filter that keeps no file at all each print a warning on stderr.
 `scan` also counts what the walk left out, by reason (`skipped`: `gitignored`,
 `ignore-dir`, `over-max-bytes`, `binary-ext`, `lockfile`, `minified`, `filter`,
 `nested-repo`, `installed-skill`, the symlink cases and `index-output`; a skipped directory counts
-once, since its contents are never listed). `scan --skipped` lists every skip,
+once, since its contents are never listed). A file is counted for what it is
+before its size: `over-max-bytes` is what a larger `--max-bytes` would bring in,
+never an image. `scan --skipped` lists every skip,
 sorted by path, and `scan --why <path>` explains one path as `{path, indexed,
 reason, detail}`: the detail names the ignore file, line and pattern that
 decided it, its size against `--max-bytes`, the
