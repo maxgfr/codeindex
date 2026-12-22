@@ -1217,7 +1217,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
     !(cmd === "embed" && flags.positional !== "build");
   // The scan's own walk options, path filter included, so the grammars
   // warmed are those of the files in scope and the scan can reuse this walk.
-  const walkRepo = (): WalkResult => walk(flags.repo, scanWalkOptions(flags.repo, scanOptions(flags)));
+  const walkRepo = (): WalkResult => walk(flags.repo, scanWalkOptions(flags.repo, { ...scanOptions(flags), ...(cmd === "index" && flags.out ? { out: flags.out } : {}) }));
   let precomputedWalk: WalkResult | undefined;
   if (scans && !flags.noAst && !WALK_ONLY_COMMANDS.has(cmd) && cmd !== "delta") precomputedWalk = walkRepo();
   let grammarsWarmed = false;

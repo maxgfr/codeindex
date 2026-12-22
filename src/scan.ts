@@ -96,8 +96,8 @@ export interface ScanOptions {
   // walk(root, scanWalkOptions(root, <this scan's options>)) — a walk of a
   // different root or with different walk options would silently
   // desynchronize the records from the tree. The one tolerated difference is
-  // a walk without the path filter (the MCP server's freshness walk): every
-  // file is tested against it again here. Exists for callers that already
+  // a walk without the path filter or `out` (the MCP server's freshness walk):
+  // every file is tested against them again here. Exists for callers that already
   // walked (e.g. a freshness probe) so scanRepo does not pay a second full
   // directory traversal.
   precomputedWalk?: WalkResult;
@@ -348,12 +348,18 @@ export function explainPathFilter(
 // passed the path filter).
 export function scanWalkOptions(root: string, opts: ScanOptions): WalkOptions {
   const filter = scanPathFilter(root, opts);
+  // Never index our own output (e.g. a committed `docs/ultraindex/`), or builds
+  // would describe the encyclopedia instead of the code. Told to the walk, where
+  // --max-files is counted: `index --out . --max-files 1` lost its only file to
+  // the graph.json of the run before.
+  const isOutput = selfIndexGuard(root, opts.out);
   return {
     maxFileBytes: opts.maxBytes,
     maxFiles: opts.maxFiles,
     gitignore: opts.gitignore,
     ignoreDirs: opts.ignoreDirs,
     ...(filter ? { filter } : {}),
+    ...(isOutput ? { isOutput } : {}),
     ...(opts.onSkip ? { onSkip: opts.onSkip } : {}),
   };
 }
@@ -367,14 +373,11 @@ function* keptFiles(
 ): Generator<{ f: WalkedFile; kind: FileKind; lang: string }, WalkTotals, void> {
   const walkOpts = scanWalkOptions(root, opts);
   const { files: walked, capped, excluded, oversized } = opts.precomputedWalk ?? walk(root, walkOpts);
-  // Never index our own output (e.g. a committed `docs/ultraindex/`), or builds
-  // would describe the encyclopedia instead of the code.
-  const guard = selfIndexGuard(root, opts.out);
-  // Re-applied for a precomputed walk that ran without it (see precomputedWalk).
-  const filter = opts.precomputedWalk ? walkOpts.filter : undefined;
+  // Re-applied for a precomputed walk that ran without them (see precomputedWalk).
+  const { isOutput, filter } = opts.precomputedWalk ? walkOpts : {};
 
   for (const f of walked) {
-    if (guard && guard(f)) {
+    if (isOutput?.(f.rel)) {
       opts.onSkip?.({ rel: f.rel, reason: "index-output", directory: false, size: f.size });
       continue;
     }
@@ -405,7 +408,7 @@ const isIndexArtifact = (name: string): boolean =>
 // back empty, and the run still exited 0 with a 0-file graph. There the only
 // files the index itself contributes are its artifacts — directly in --out,
 // which for an ancestor is outside the repo, so nothing is excluded at all.
-function selfIndexGuard(root: string, out: string | undefined): ((f: WalkedFile) => boolean) | undefined {
+function selfIndexGuard(root: string, out: string | undefined): ((rel: string) => boolean) | undefined {
   if (!out) return undefined;
   const [at, dir] = [resolve(root), resolve(out)];
   // The two as they are written, and as the disk knows them: `--repo /tmp/r
@@ -413,12 +416,12 @@ function selfIndexGuard(root: string, out: string | undefined): ((f: WalkedFile)
   const spelled = guardWithin(at, dir);
   const [realAt, realDir] = [realPath(at), realPath(dir)];
   const real = realAt === at && realDir === dir ? undefined : guardWithin(realAt, realDir);
-  return spelled && real ? (f) => spelled(f) || real(f) : (spelled ?? real);
+  return spelled && real ? (rel) => spelled(rel) || real(rel) : (spelled ?? real);
 }
 
-function guardWithin(root: string, dir: string): ((f: WalkedFile) => boolean) | undefined {
+function guardWithin(root: string, dir: string): ((rel: string) => boolean) | undefined {
   const up = relative(dir, root);
-  if (up === "") return (f) => !f.rel.includes("/") && isIndexArtifact(f.rel);
+  if (up === "") return (rel) => !rel.includes("/") && isIndexArtifact(rel);
   if (up !== ".." && !up.startsWith(`..${sep}`) && !isAbsolute(up)) return undefined;
   // The out dir as the walk spells a rel: normalized by path.relative (an
   // --out with "./" or ".." segments), joined with "/" (Windows walks with
@@ -427,7 +430,7 @@ function guardWithin(root: string, dir: string): ((f: WalkedFile) => boolean) | 
   const down = relative(root, dir);
   if (down === ".." || down.startsWith(`..${sep}`) || isAbsolute(down)) return undefined; // --out outside the repo
   const prefix = down.split(sep).join("/");
-  return (f) => f.rel === prefix || f.rel.startsWith(`${prefix}/`);
+  return (rel) => rel === prefix || rel.startsWith(`${prefix}/`);
 }
 
 // The code files this scan would extract, in the same order scanRepo sees them.

@@ -1075,6 +1075,10 @@ function walk(root, opts = {}) {
           continue;
         }
       }
+      if (opts.isOutput?.(rel2.split(sep).join("/"))) {
+        skip(rel2, "index-output", false, st.size);
+        continue;
+      }
       if (st.size > maxFileBytes && !opts.includeOversize) {
         excluded++;
         oversized.push({ rel: rel2.split(sep).join("/"), size: st.size });
@@ -11904,22 +11908,23 @@ function explainPathFilter(root, opts, rel2) {
 }
 function scanWalkOptions(root, opts) {
   const filter = scanPathFilter(root, opts);
+  const isOutput = selfIndexGuard(root, opts.out);
   return {
     maxFileBytes: opts.maxBytes,
     maxFiles: opts.maxFiles,
     gitignore: opts.gitignore,
     ignoreDirs: opts.ignoreDirs,
     ...filter ? { filter } : {},
+    ...isOutput ? { isOutput } : {},
     ...opts.onSkip ? { onSkip: opts.onSkip } : {}
   };
 }
 function* keptFiles(root, opts) {
   const walkOpts = scanWalkOptions(root, opts);
   const { files: walked, capped, excluded, oversized } = opts.precomputedWalk ?? walk(root, walkOpts);
-  const guard = selfIndexGuard(root, opts.out);
-  const filter = opts.precomputedWalk ? walkOpts.filter : void 0;
+  const { isOutput, filter } = opts.precomputedWalk ? walkOpts : {};
   for (const f of walked) {
-    if (guard && guard(f)) {
+    if (isOutput?.(f.rel)) {
       opts.onSkip?.({ rel: f.rel, reason: "index-output", directory: false, size: f.size });
       continue;
     }
@@ -11937,16 +11942,16 @@ function selfIndexGuard(root, out2) {
   const spelled = guardWithin(at, dir);
   const [realAt, realDir] = [realPath(at), realPath(dir)];
   const real = realAt === at && realDir === dir ? void 0 : guardWithin(realAt, realDir);
-  return spelled && real ? (f) => spelled(f) || real(f) : spelled ?? real;
+  return spelled && real ? (rel2) => spelled(rel2) || real(rel2) : spelled ?? real;
 }
 function guardWithin(root, dir) {
   const up = relative2(dir, root);
-  if (up === "") return (f) => !f.rel.includes("/") && isIndexArtifact(f.rel);
+  if (up === "") return (rel2) => !rel2.includes("/") && isIndexArtifact(rel2);
   if (up !== ".." && !up.startsWith(`..${sep3}`) && !isAbsolute(up)) return void 0;
   const down = relative2(root, dir);
   if (down === ".." || down.startsWith(`..${sep3}`) || isAbsolute(down)) return void 0;
   const prefix = down.split(sep3).join("/");
-  return (f) => f.rel === prefix || f.rel.startsWith(`${prefix}/`);
+  return (rel2) => rel2 === prefix || rel2.startsWith(`${prefix}/`);
 }
 function keptCodeFiles(root, opts = {}) {
   const out2 = [];
@@ -28687,7 +28692,7 @@ ${HELP}`);
   if (!statSync13(flags2.repo).isDirectory()) throw new Error(`--repo path is not a directory: ${flags2.repo}`);
   warnPathFlags(flags2);
   const scans = (!SCANLESS_COMMANDS.has(cmd) || cmd === "workspaces" && flags2.check === true) && !(cmd === "embed" && flags2.positional !== "build");
-  const walkRepo = () => walk(flags2.repo, scanWalkOptions(flags2.repo, scanOptions(flags2)));
+  const walkRepo = () => walk(flags2.repo, scanWalkOptions(flags2.repo, { ...scanOptions(flags2), ...cmd === "index" && flags2.out ? { out: flags2.out } : {} }));
   let precomputedWalk;
   if (scans && !flags2.noAst && !WALK_ONLY_COMMANDS.has(cmd) && cmd !== "delta") precomputedWalk = walkRepo();
   let grammarsWarmed = false;

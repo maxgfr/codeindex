@@ -225,7 +225,7 @@ declare const BINARY_EXT: Set<string>;
 /** An observed exclusion. Directory contents are not enumerated. */
 interface WalkSkip {
     rel: string;
-    reason: "binary-ext" | "lockfile" | "over-max-bytes" | "gitignored" | "minified" | "symlink-outside-root" | "broken-symlink" | "directory-symlink" | "file-symlink" | "ignore-dir" | "nested-repo" | "installed-skill" | "filter" | "unreadable";
+    reason: "binary-ext" | "lockfile" | "over-max-bytes" | "gitignored" | "minified" | "symlink-outside-root" | "broken-symlink" | "directory-symlink" | "file-symlink" | "ignore-dir" | "nested-repo" | "installed-skill" | "filter" | "unreadable" | "index-output";
     directory: boolean;
     size?: number;
     /** For "gitignored": the rule that decided it — its file, 1-based line, and pattern as written. */
@@ -257,6 +257,8 @@ interface WalkOptions {
     binaryExtensions?: ReadonlySet<string>;
     /** Called before entering a directory or accepting a file. False prunes it. */
     filter?: (entry: WalkEntry) => boolean;
+    /** Files the caller wrote itself (posix rel): left out before they count for anything, `maxFiles` included. */
+    isOutput?: (rel: string) => boolean;
     /** Observe exclusions without retaining a second inventory in memory. */
     onSkip?: (entry: WalkSkip) => void;
 }

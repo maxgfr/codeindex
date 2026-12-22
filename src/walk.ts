@@ -305,7 +305,7 @@ export const BINARY_EXT = new Set([
 /** An observed exclusion. Directory contents are not enumerated. */
 export interface WalkSkip {
   rel: string;
-  reason: "binary-ext" | "lockfile" | "over-max-bytes" | "gitignored" | "minified" | "symlink-outside-root" | "broken-symlink" | "directory-symlink" | "file-symlink" | "ignore-dir" | "nested-repo" | "installed-skill" | "filter" | "unreadable";
+  reason: "binary-ext" | "lockfile" | "over-max-bytes" | "gitignored" | "minified" | "symlink-outside-root" | "broken-symlink" | "directory-symlink" | "file-symlink" | "ignore-dir" | "nested-repo" | "installed-skill" | "filter" | "unreadable" | "index-output";
   directory: boolean;
   size?: number;
   /** For "gitignored": the rule that decided it — its file, 1-based line, and pattern as written. */
@@ -351,6 +351,8 @@ export interface WalkOptions {
   binaryExtensions?: ReadonlySet<string>;
   /** Called before entering a directory or accepting a file. False prunes it. */
   filter?: (entry: WalkEntry) => boolean;
+  /** Files the caller wrote itself (posix rel): left out before they count for anything, `maxFiles` included. */
+  isOutput?: (rel: string) => boolean;
   /** Observe exclusions without retaining a second inventory in memory. */
   onSkip?: (entry: WalkSkip) => void;
 }
@@ -610,6 +612,10 @@ export function walk(root: string, opts: WalkOptions = {}): WalkResult {
           continue;
         }
         if (!opts.includeFileSymlinks) { skip(rel, "file-symlink"); continue; }
+      }
+      if (opts.isOutput?.(rel.split(sep).join("/"))) {
+        skip(rel, "index-output", false, st.size);
+        continue;
       }
       // Size comes after every test of what the file IS: `over-max-bytes` tells
       // the reader to raise --max-bytes, which would not index a 1.2 MB image, a

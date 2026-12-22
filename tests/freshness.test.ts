@@ -64,6 +64,21 @@ function doctorGraph(repo: string, bytes: string): void {
   writeFileSync(idx(repo, "freshness.json"), JSON.stringify(fresh) + "\n");
 }
 
+describe("the index's own files", { timeout: 60_000 }, () => {
+  it.each([".", "a"])("take no place under --max-files (--out %s)", (out) => {
+    const repo = mkdtempSync(join(tmpdir(), "ci-freshness-quota-"));
+    dirs.push(repo);
+    mkdirSync(join(repo, "b"));
+    writeFileSync(join(repo, "b", "z.md"), "# Z\n");
+    const again = (): string => cli(["index", "--repo", repo, "--out", join(repo, out), "--max-files", "1"]).stderr;
+    expect(again()).toMatch(/^codeindex: 1 files → [^(]*$/);
+    expect(again()).toMatch(/^codeindex: 1 files → .*\(unchanged — artifacts reused\)$/m);
+    const flags = ["--index", out, "--max-files", "1"];
+    read(repo, "status", "--check", ...flags);
+    expect(JSON.parse(read(repo, "scan", ...flags))).toMatchObject({ fileCount: 1, capped: false, skipped: { "index-output": 4 } });
+  });
+});
+
 describe("a deleted file", { timeout: 60_000 }, () => {
   it("leaves the index when it was the last one of its language", () => {
     const repo = mkdtempSync(join(tmpdir(), "ci-freshness-deleted-"));
