@@ -382,10 +382,10 @@ export async function preloadSessionLazy(
   const { ast, workers, ...scanOpts } = opts;
   const walked = scanOpts.precomputedWalk ?? walk(repo, scanWalkOptions(repo, scanOpts));
   // Records extracted at another tier (or call cap) than this run would use
-  // are dropped before anything else looks at the cache. Nothing is loaded yet,
-  // so the tier is PREDICTED from what the warm would load; a dropped entry
-  // then reads as a new code file below, which is exactly what makes the warm
-  // happen for it.
+  // are discounted before anything else looks at the cache. Nothing is loaded
+  // yet, so the tier is PREDICTED from what the warm would load; such an entry
+  // then reads as a changed code file below, which is exactly what makes the
+  // warm happen for it.
   const resolvable = ast === false ? new Set<string>() : resolvableGrammarKeys();
   const compatible = (tier: (key: string) => boolean): PersistedCacheMap =>
     compatibleEntries(persisted.cacheMap, persisted.meta.extraction, { maxCallsPerFile: scanOpts.maxCallsPerFile, ast: tier });

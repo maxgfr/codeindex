@@ -12243,7 +12243,7 @@ function compatibleEntries(cache, stored, current) {
   const alike = extractedAlike(stored, current);
   const kept = /* @__PURE__ */ new Map();
   for (const [rel2, entry2] of cache) {
-    if (alike(entry2.record.kind, entry2.record.ext)) kept.set(rel2, entry2);
+    kept.set(rel2, alike(entry2.record.kind, entry2.record.ext) ? entry2 : { hash: "", record: entry2.record });
   }
   return kept;
 }

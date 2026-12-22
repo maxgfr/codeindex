@@ -206,11 +206,14 @@ export function parseExtractionProfile(value: unknown): ExtractionProfile | unde
   return { grammars, ...(calls === undefined ? {} : { maxCallsPerFile: calls }), ...(grammarFiles ? { grammarFiles } : {}) };
 }
 
-// The persisted entries a scan extracting under `current` would reproduce.
-// Only code records depend on the profile, and only through their own grammar
-// key, so a mismatch drops exactly the affected entries: those files are
-// re-extracted like new ones, everything else keeps its stat fastpath, and the
-// scan's contentUnchanged (hence every artifact fastpath) fails as it must. A
+// The persisted entries, those a scan extracting under `current` would not
+// reproduce made to match nothing: no stat, and a hash no content has. Only
+// code records depend on the profile, and only through their own grammar key,
+// so those files are re-extracted like changed ones, everything else keeps its
+// stat fastpath, and the scan's contentUnchanged (hence every artifact
+// fastpath) fails as it must. They stay listed: the last TypeScript file once
+// deleted, no TypeScript grammar is loaded, and dropping its entry hid the
+// deletion — the index kept its symbols and read as fresh. A
 // cache with no profile — written before it was recorded — proves nothing
 // about any code record.
 export function compatibleEntries(
@@ -221,7 +224,7 @@ export function compatibleEntries(
   const alike = extractedAlike(stored, current);
   const kept: PersistedCacheMap = new Map();
   for (const [rel, entry] of cache) {
-    if (alike(entry.record.kind, entry.record.ext)) kept.set(rel, entry);
+    kept.set(rel, alike(entry.record.kind, entry.record.ext) ? entry : { hash: "", record: entry.record });
   }
   return kept;
 }

@@ -64,6 +64,23 @@ function doctorGraph(repo: string, bytes: string): void {
   writeFileSync(idx(repo, "freshness.json"), JSON.stringify(fresh) + "\n");
 }
 
+describe("a deleted file", { timeout: 60_000 }, () => {
+  it("leaves the index when it was the last one of its language", () => {
+    const repo = mkdtempSync(join(tmpdir(), "ci-freshness-deleted-"));
+    dirs.push(repo);
+    writeFileSync(join(repo, "README.md"), "# Demo\n");
+    writeFileSync(join(repo, "gone.ts"), "export function gone(): void {}\n");
+    index(repo);
+    expect(read(repo, "symbols")).toContain("gone");
+    rmSync(join(repo, "gone.ts"));
+    expect(index(repo)).not.toContain("unchanged");
+    read(repo, "status", "--check");
+    expect(read(repo, "symbols")).toBe(read(repo, "symbols", "--no-index-cache"));
+    expect(readFileSync(idx(repo, "symbols.json"), "utf8")).not.toContain("gone");
+    expect(index(repo)).toContain("(unchanged — artifacts reused)");
+  });
+});
+
 describe("freshness.json", { timeout: 60_000 }, () => {
   it("is written by index with cache.json's stamps and cache.json's own stat", () => {
     const repo = freshRepo();
