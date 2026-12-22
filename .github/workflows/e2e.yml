@@ -52,3 +52,20 @@ jobs:
           npx vitest run tests/oracles-external-diff.test.ts
           npx vitest run tests/oracles-invariants.test.ts tests/oracles-tier-diff.test.ts
           pnpm quality:report
+
+  # Every CLI command and MCP tool on each pinned repository, against git,
+  # ripgrep and a protobuf reader. Its own job: it outlasts all of the above.
+  commands:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:e2e:commands
