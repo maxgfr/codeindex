@@ -38,11 +38,11 @@ jobs:
   repin:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           # Match ci.yml's build node so the reproducible bundle is byte-identical.
           node-version: 22
@@ -99,7 +99,7 @@ jobs:
       # Node is switched in place (no pnpm here — plain `node` only).
       - name: Use Node 18 for the smoke gate
         if: steps.diff.outputs.changed == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 18
 
