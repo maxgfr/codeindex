@@ -2,7 +2,7 @@
 // Native local runtime checks; does not publish, and removes only its own containers.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, chmodSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,11 @@ const embed = process.argv[3] || "codeindex-embed:qa-20260907";
 const engineOnly = process.argv.includes("--engine-only");
 const scratch = mkdtempSync(join(tmpdir(), "codeindex-docker-smoke-"));
 const repo = join(scratch, "repo"); mkdirSync(repo);
+// The engine image runs as the non-root `node` user, whose uid need not match
+// the host user that owns this fixture (on a CI runner it does not). Make the
+// mount writable by anyone so `index --out /work/.codeindex` can create its
+// output dir inside the container.
+chmodSync(repo, 0o777);
 const container = `codeindex-embed-qa-${process.pid}`;
 function run(bin, args, opts = {}) {
   const result = spawnSync(bin, args, { cwd: root, encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024, ...opts });
@@ -100,5 +105,10 @@ try {
   }
 } finally {
   if (started) { const logs = spawnSync("docker", ["logs", container], { encoding: "utf8" }); console.log(logs.stdout, logs.stderr); spawnSync("docker", ["rm", "-f", container], { encoding: "utf8", timeout: 30_000 }); }
+  // `index` ran as the image's non-root `node` user and wrote .codeindex owned
+  // by a uid the host need not share (on a CI runner it does not), so the host
+  // cannot unlink it. Remove it as root in a throwaway container first; the
+  // rest of the fixture is host-owned.
+  spawnSync("docker", ["run", "--rm", "--user", "0", "-v", `${scratch}:/s`, "--entrypoint", "sh", engine, "-c", "rm -rf /s/repo/.codeindex"], { timeout: 60_000 });
   rmSync(scratch, { recursive: true, force: true });
 }

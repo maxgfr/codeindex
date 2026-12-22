@@ -6,9 +6,8 @@
 # itself stays zero-dependency — these deps live ONLY in this image.
 #
 # Two stages:
-#   build — npm install (wasm ONNX runtime; native onnxruntime-node/sharp omitted
-#           so the image is portable across amd64/arm64) + warm.mjs, which
-#           downloads and BAKES the model into /build/models.
+#   build — npm ci + warm.mjs, which downloads and BAKES the model into
+#           /build/models.
 #   run   — node:22-slim + node_modules + the baked model + server.mjs, non-root,
 #           fully offline (no network at run time), listening on :8756.
 
@@ -18,18 +17,20 @@ WORKDIR /build
 
 # transformers.js statically imports onnxruntime-node, so we pin it explicitly as
 # a real dependency (it ships prebuilt linux x64/arm64 binaries — no compiler
-# needed on slim, and buildx installs the right one per arch). --omit=optional
-# only skips packages reachable exclusively via an optional edge (upstream's own
-# optional onnxruntime-node, already pinned above as required regardless) — it
-# does NOT drop `sharp`: sharp is a REGULAR dependency of @xenova/transformers,
-# required on the feature-extraction path (see the prune step below), so it
-# always installs.
+# needed on slim, and buildx installs the right one per arch).
+#
+# No --omit=optional: `sharp`, which @xenova/transformers imports even on the
+# feature-extraction path, ships its native backend as optional packages, one
+# per platform, and does not load without it. npm installs only the build
+# platform's. `overrides` in package.json holds sharp and protobufjs at patched
+# versions: transformers.js 2.17.2 asks for vulnerable ones, and its successor
+# (@huggingface/transformers) computes different vectors.
 #
 # `npm ci` from the committed lockfile: every image is built from the same
 # dependency tree. `npm install` resolved the ~80 transitive packages afresh on
 # each build, so two builds of one commit could ship different code.
 COPY package.json package-lock.json ./
-RUN npm ci --omit=optional --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 
 # Download + cache the model at build time (baked into the layer below).
 ENV MODEL_CACHE_DIR=/build/models

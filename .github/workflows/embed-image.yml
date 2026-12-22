@@ -10,6 +10,10 @@ name: Embed image
 # Commits merged by grammars-repin with GITHUB_TOKEN never fire `on: push`; that
 # job dispatches Release instead, so a dispatched Release run is the trigger for
 # those (the `if:` below skips push-started Release runs, already built by push).
+#
+# Anywhere but on `main` (a pull request that touches the image, a dispatch from
+# a branch) nothing is published: the image is built natively on both
+# architectures, tested, and its vectors compared with the released image's.
 on:
   push:
     branches: [main]
@@ -18,14 +22,47 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "docker/embed/**"
+      - "scripts/compare-embed-images.mjs"
+      - "scripts/test-docker.mjs"
+      - ".github/workflows/embed-image.yml"
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
+  verify:
+    if: github.ref != 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: No known vulnerability in what the image installs
+        run: npm audit --prefix docker/embed --package-lock-only
+      - run: docker build -t codeindex:qa .
+      - run: docker build -t codeindex-embed:qa docker/embed
+      - run: node scripts/test-docker.mjs codeindex:qa codeindex-embed:qa
+      # Against the release `main`'s `codeindex embed serve` names: the image that
+      # built the indexes in use.
+      - name: Same vectors as the released image
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          released="$(git show FETCH_HEAD:docker/embed/VERSION)"
+          node scripts/compare-embed-images.mjs "ghcr.io/maxgfr/codeindex-embed:$released" codeindex-embed:qa
+
   build-and-push:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'workflow_dispatch')
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
