@@ -512,6 +512,19 @@ describe("CLI wiring — endpoint precedence, success and degradation (exit 0)",
     }
   });
 
+  it("a token in the endpoint's query is in neither the note of a failed search nor `embed status`", async () => {
+    const m = await mock((_req, res) => {
+      res.writeHead(503).end();
+      return true;
+    });
+    const env = { CODEINDEX_EMBED_ENDPOINT: `${m.url}?token=t0k3n`, CODEINDEX_EMBED_DIR: undefined };
+    const search = await run(["search", "http client retry", "--repo", REPO, "--semantic"], env);
+    const status = await run(["embed", "status", "--repo", REPO], env);
+    expect(search.stderr).toContain("/embed?token=*** returned HTTP 503");
+    expect(JSON.parse(status.stdout)).toMatchObject({ endpoint: `${m.url}/?token=***` });
+    expect(search.stdout + search.stderr + status.stdout + status.stderr).not.toContain("t0k3n");
+  });
+
   it("an ABSOLUTE --index keeps the endpoint cache in that index, not under the repo", async () => {
     const base = mkdtempSync(join(tmpdir(), "ci-endpoint-abs-"));
     const repo = join(base, "mini-repo");
