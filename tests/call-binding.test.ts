@@ -1077,3 +1077,43 @@ describe("a bare PHP call reaches functions only", () => {
     }
   });
 });
+
+// A callee was recorded only when it was an ASCII word, so a declaration named
+// any other way had no callers at all.
+describe("a call keeps any name a declaration may have", () => {
+  const REPOS: Record<string, [string, string[]]> = {
+    "a.rb": [
+      "class A\n  def valid?; end\n  def save!; end\n  def go\n    self.valid?\n    save!(1)\n  end\nend\n",
+      ["a.rb#A/go -> a.rb#A/save!", "a.rb#A/go -> a.rb#A/valid?"],
+    ],
+    "a.ts": [
+      "export function $fetch() {}\nexport function get$() {}\nexport function wörld() {}\nclass P {\n  #own() {}\n  go() { this.#own(); $fetch(); get$(); wörld(); }\n}\n",
+      ["a.ts#P/go -> a.ts#$fetch", "a.ts#P/go -> a.ts#P/#own", "a.ts#P/go -> a.ts#get$", "a.ts#P/go -> a.ts#wörld"],
+    ],
+    "a.py": ["def café(): pass\ndef go():\n    café()\n", ["a.py#go -> a.py#café"]],
+    "a.rs": ["fn r#type() {}\nfn go() { r#type(); }\n", ["a.rs#go -> a.rs#r#type"]],
+    "a.sh": ["my-fn() { :; }\ngo() {\n  my-fn 1\n}\n", ["a.sh#go -> a.sh#my-fn"]],
+  };
+  for (const [rel, [src, expected]] of Object.entries(REPOS)) {
+    it(`binds the calls in ${rel}`, () => {
+      const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-names-"));
+      try {
+        writeFileSync(join(dir, rel), src);
+        const local = scanRepo(dir);
+        const edges = buildSymbolGraph(local, importPairsFor(local))
+          .edges.filter((e) => e.kind === "calls")
+          .map((e) => `${e.from} -> ${e.to}`)
+          .sort();
+        expect(edges).toEqual(expected);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it("leaves out what names no declaration: jQuery's $, a shell path", () => {
+    const names = (rel: string, src: string) => extractCode(rel, rel.slice(rel.lastIndexOf(".")), src).calls?.map((c) => c.name) ?? [];
+    expect(names("a.js", "$('a'); _('b'); f();\n")).toEqual(["f"]);
+    expect(names("a.sh", "./run.sh 1\n[ -f x ]\n/bin/ls\nf\n")).toEqual(["f"]);
+  });
+});

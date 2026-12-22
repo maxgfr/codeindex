@@ -131,7 +131,10 @@ export const SCHEMA_VERSION = 5;
 // C/C++ `#else`, C++ `namespace { … }`, Python loops, Elixir `else`. A Ruby
 // `include` in a method body no longer makes the method implement the module,
 // nor `class X < Struct.new(…)` extend `new`.
-export const EXTRACTOR_VERSION = 26;
+// v27: a call keeps any name a declaration may have: Ruby's and Elixir's
+// `valid?` and `save!`, JS's `$fetch()` and `this.#own()`, Unicode names, a
+// shell's `my-fn`. Only ASCII words were recorded, so those had no callers.
+export const EXTRACTOR_VERSION = 27;
 
 // The receiver of a call made ON something that has no simple name: a literal,
 // a subscript, a parenthesised expression, the result of a constructor. It says

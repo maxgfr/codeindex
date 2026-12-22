@@ -21,7 +21,7 @@ var init_types = __esm({
     "use strict";
     ENGINE_VERSION = "2.32.5";
     SCHEMA_VERSION = 5;
-    EXTRACTOR_VERSION = 26;
+    EXTRACTOR_VERSION = 27;
     UNNAMED_RECEIVER = "?";
   }
 });
@@ -10594,7 +10594,7 @@ function collectAll(root, spec, defNames, maxCalls) {
   const calls = [];
   const callSeen = /* @__PURE__ */ new Set();
   const addCall = (name2, node, receiver) => {
-    if (!name2 || name2 === "_" || !/^[A-Za-z_]\w*$/.test(name2)) return;
+    if (!name2 || name2 === "_" || name2 === "$" || !CALL_NAME.test(name2)) return;
     const line2 = node.startPosition.row + 1;
     const key = `${name2} ${line2} ${receiver ?? ""}`;
     if (callSeen.has(key)) return;
@@ -11128,7 +11128,7 @@ function extractAst(rel2, ext, content, opts = {}) {
     tree?.delete();
   }
 }
-var MAX_REF_IDENTS, DEFAULT_MAX_CALLS, MAX_IMPORTED_NAMES, MAX_SYMBOLS, MAX_RELATIONS, MAX_TERMS, MAX_LITERAL_LEN2, MAX_FUNC_DEPTH, MAX_WALK_DEPTH, NESTED_TYPE_KINDS, ANON_DEFAULT_FN, ANON_DEFAULT_CLASS, REF_IDENT_TYPE, REF_IDENT_TEXT, STRING_NODE, NUMBER_NODE, REGEX_NODE, STRING_PART, PROSE_PART, T_REF_IDENT, T_COMMENT, T_STRING, T_NUMBER, T_REGEX, typeFlags, NAME_SEARCH_SKIP;
+var MAX_REF_IDENTS, DEFAULT_MAX_CALLS, MAX_IMPORTED_NAMES, MAX_SYMBOLS, MAX_RELATIONS, MAX_TERMS, MAX_LITERAL_LEN2, MAX_FUNC_DEPTH, MAX_WALK_DEPTH, NESTED_TYPE_KINDS, ANON_DEFAULT_FN, ANON_DEFAULT_CLASS, CALL_NAME, REF_IDENT_TYPE, REF_IDENT_TEXT, STRING_NODE, NUMBER_NODE, REGEX_NODE, STRING_PART, PROSE_PART, T_REF_IDENT, T_COMMENT, T_STRING, T_NUMBER, T_REGEX, typeFlags, NAME_SEARCH_SKIP;
 var init_extract = __esm({
   "src/ast/extract.ts"() {
     "use strict";
@@ -11162,6 +11162,7 @@ var init_extract = __esm({
       "arrow_function"
     ]);
     ANON_DEFAULT_CLASS = /* @__PURE__ */ new Set(["class", "class_declaration", "abstract_class_declaration"]);
+    CALL_NAME = /^(?:#|r#)?[\p{ID_Start}_$][\p{ID_Continue}$:-]*[?!]?$/u;
     REF_IDENT_TYPE = /identifier|constant|(^|_)name$/;
     REF_IDENT_TEXT = /^[A-Za-z_]\w{4,}$/;
     STRING_NODE = /(^|_)string(_literal)?$/;

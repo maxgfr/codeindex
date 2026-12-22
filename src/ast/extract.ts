@@ -90,6 +90,12 @@ const ANON_DEFAULT_FN = new Set([
 ]);
 const ANON_DEFAULT_CLASS = new Set(["class", "class_declaration", "abstract_class_declaration"]);
 
+// The names a call can carry: whatever a declaration may be called, in any
+// script. Ruby's and Elixir's `valid?` and `save!`, JS's `$fetch` and `#own`,
+// Rust's `r#type`, a shell's `my-fn` and `ns::fn`. What a callee reads as
+// otherwise (`operator()`, a shell path, `[`) names no declaration.
+const CALL_NAME = /^(?:#|r#)?[\p{ID_Start}_$][\p{ID_Continue}$:-]*[?!]?$/u;
+
 const REF_IDENT_TYPE = /identifier|constant|(^|_)name$/;
 const REF_IDENT_TEXT = /^[A-Za-z_]\w{4,}$/;
 
@@ -209,9 +215,10 @@ function collectAll(
   // other is a cycle, and i18n's `t()` and hyperscript's `h()` are real APIs. A
   // name nothing in the repo defines is discarded by the binder, which is the
   // noise a length floor used to guard against here. A bare `_` stays out: a
-  // discard, or gettext's and lodash's alias — never a definition to reach.
+  // discard, or gettext's and lodash's alias — never a definition to reach; nor
+  // is a bare `$`, jQuery's, left out by the regex tier too.
   const addCall = (name: string | undefined, node: TSNode, receiver?: string): void => {
-    if (!name || name === "_" || !/^[A-Za-z_]\w*$/.test(name)) return;
+    if (!name || name === "_" || name === "$" || !CALL_NAME.test(name)) return;
     const line = node.startPosition.row + 1;
     // The receiver is part of the key: `incremental.NewProgram(compiler.NewProgram())`
     // is two calls to two packages, and keeping one hid the other's caller.
