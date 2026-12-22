@@ -1,14 +1,14 @@
 // Pinned target repos for the competitor benchmark harness.
 //
 // The six primary repos reuse the EXACT slugs + SHAs from
-// tests/e2e-real-repos.test.ts and share its on-disk clone cache
+// tests/real-repos.ts and share its on-disk clone cache
 // (tests/.e2e-cache/<owner__name>@<sha12>), so a bench run reuses whatever the
 // e2e suite already fetched — no double clone. next.js is added as a large
 // monorepo that exercises the heavy-index gate (serena/graphify are marked n/a
 // above ~8k files); its SHA is pinned here and re-pinned deliberately.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
@@ -24,8 +24,10 @@ const CACHE = fileURLToPath(new URL("../../tests/.e2e-cache", import.meta.url));
 // back to the auto-pick, so a stale pin degrades to a real symbol, never a crash.
 export const REPOS = [
   {
-    slug: "socialgouv/code-du-travail-numerique",
-    sha: "886297ad7ce94d6377863d8fbf88e24f696dd3b7",
+    // In place of socialgouv/code-du-travail-numerique, no longer public. The
+    // published tables keep its rows: they were measured while it was.
+    slug: "excalidraw/excalidraw",
+    sha: "817d8c553c3389650f8b4503984a6d4a5d2f0c11",
     lang: "typescript",
     symbol: undefined, // auto-pick
   },
@@ -85,16 +87,19 @@ export function reposFor(sel) {
 }
 
 // Shallow-fetch the pinned commit into the shared e2e cache; re-runs are offline.
-// Identical strategy to tests/e2e-real-repos.test.ts so the cache is shared.
+// Identical strategy to tests/real-repos.ts so the cache is shared.
 export function clonePinned(repo) {
   const dir = join(CACHE, `${repo.slug.replace("/", "__")}@${repo.sha.slice(0, 12)}`);
   if (existsSync(join(dir, ".git"))) return dir;
-  mkdirSync(dir, { recursive: true });
-  const git = (...args) => execFileSync("git", ["-C", dir, ...args], { stdio: "pipe" });
+  const partial = `${dir}.partial`;
+  rmSync(partial, { recursive: true, force: true });
+  mkdirSync(partial, { recursive: true });
+  const git = (...args) => execFileSync("git", ["-C", partial, ...args], { stdio: "pipe" });
   git("init", "-q");
   git("remote", "add", "origin", `https://github.com/${repo.slug}`);
   git("fetch", "-q", "--depth", "1", "origin", repo.sha);
   git("checkout", "-q", "FETCH_HEAD");
+  renameSync(partial, dir); // a failed clone must never read as a cached one
   return dir;
 }
 

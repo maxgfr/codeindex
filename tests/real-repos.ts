@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,12 +23,15 @@ export interface RealRepo {
 
 export const REPOS: RealRepo[] = [
   {
-    // Yarn workspaces + Next.js app dir (the original adversarial-audit anchor).
-    slug: "socialgouv/code-du-travail-numerique",
-    sha: "886297ad7ce94d6377863d8fbf88e24f696dd3b7",
-    maxDanglingRatio: 0.002,
+    // Yarn workspaces + a Next.js app dir (examples/with-nextjs). Pinned
+    // 2026-12-22, at the v0.18.0 tag, in place of
+    // socialgouv/code-du-travail-numerique: same shape, and that repository is
+    // no longer public.
+    slug: "excalidraw/excalidraw",
+    sha: "817d8c553c3389650f8b4503984a6d4a5d2f0c11",
+    maxDanglingRatio: 0.008, // measured: 38/5,598 edges (0.68%), all doc links — Docusaurus root-absolute routes and one typo; no import dangles
     primaryLang: "typescript",
-    crossEdge: [/^packages\/code-du-travail-frontend\//, /^packages\/(?!code-du-travail-frontend\/)/],
+    crossEdge: [/^excalidraw-app\//, /^packages\/excalidraw\//],
     budgetMs: 120_000,
   },
   {
@@ -208,14 +211,22 @@ export const REPOS: RealRepo[] = [
 // history is kept HISTORY_DEPTH deep so the git-reading commands (delta --base
 // HEAD~5, churn, hotspots, coupling) have commits to compare against.
 export const HISTORY_DEPTH = 30;
-export function clonePinned(repo: RealRepo): string {
+//
+// Built beside its final name and renamed into it, so a clone that failed is
+// never taken for a cached one: left in place, an unreachable repository's
+// empty `.git` made every later assertion index nothing and report "no symbols
+// extracted" instead of the fetch error.
+export function clonePinned(repo: Pick<RealRepo, "slug" | "sha">): string {
   const dir = join(CACHE, `${repo.slug.replace("/", "__")}@${repo.sha.slice(0, 12)}`);
   if (existsSync(join(dir, ".git"))) return dir;
-  mkdirSync(dir, { recursive: true });
-  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: "pipe" });
+  const partial = `${dir}.partial`;
+  rmSync(partial, { recursive: true, force: true });
+  mkdirSync(partial, { recursive: true });
+  const git = (...args: string[]) => execFileSync("git", ["-C", partial, ...args], { stdio: "pipe" });
   git("init", "-q");
   git("remote", "add", "origin", `https://github.com/${repo.slug}`);
   git("fetch", "-q", "--depth", String(HISTORY_DEPTH), "origin", repo.sha);
   git("checkout", "-q", "FETCH_HEAD");
+  renameSync(partial, dir);
   return dir;
 }

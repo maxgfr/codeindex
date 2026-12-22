@@ -24,7 +24,7 @@ jobs:
       - name: Run bench harness (no --write)
         run: |
           set -o pipefail
-          node scripts/bench/bench.mjs --repo socialgouv/code-du-travail-numerique --runs 2 | tee bench-output.md
+          node scripts/bench/bench.mjs --repo t3-oss/create-t3-turbo --runs 2 | tee bench-output.md
       - uses: actions/upload-artifact@v4
         with:
           name: bench-output

@@ -236,6 +236,9 @@ declarations inside an IIFE, which is why `code-du-travail` moved to 3,659 here.
 The honest limit stands: on the languages no compiler-backed oracle covers,
 nothing proves the rest of that column is *entirely* surplus.
 
+The `code-du-travail` row is kept as recorded: that repository is no longer
+public, and the live corpus measures `excalidraw/excalidraw` in its place.
+
 Refreshed by `CODEINDEX_ORACLE=1 pnpm vitest run
 tests/oracles-external-diff.test.ts` and by the weekly CI job; tool version,
 corpus and date sit next to the figures in

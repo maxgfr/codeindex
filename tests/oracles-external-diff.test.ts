@@ -1,8 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
 import {
   SAMPLE_CAP,
   detectTools,
@@ -15,6 +12,7 @@ import {
   parseScipSymbol,
 } from "./oracles/external-diff.js";
 import type { ExternalDiff } from "./oracles/external-diff.js";
+import { clonePinned } from "./real-repos.js";
 
 // Tests for the external symbol oracle (tests/oracles/external-diff.ts), split
 // in two by cost:
@@ -37,23 +35,6 @@ import type { ExternalDiff } from "./oracles/external-diff.js";
 const ORACLE = process.env.CODEINDEX_ORACLE === "1";
 
 const tools = detectTools();
-const CACHE = fileURLToPath(new URL("./.e2e-cache", import.meta.url));
-
-// Same cache layout and shallow-fetch as tests/e2e-real-repos.test.ts
-// `clonePinned`, so an already-populated cache is reused and nothing
-// re-downloads. Duplicated rather than imported because that helper is private
-// to its own suite.
-function clonePinned(slug: string, sha: string): string {
-  const dir = join(CACHE, `${slug.replace("/", "__")}@${sha.slice(0, 12)}`);
-  if (existsSync(join(dir, ".git"))) return dir;
-  mkdirSync(dir, { recursive: true });
-  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: "pipe" });
-  git("init", "-q");
-  git("remote", "add", "origin", `https://github.com/${slug}`);
-  git("fetch", "-q", "--depth", "1", "origin", sha);
-  git("checkout", "-q", "FETCH_HEAD");
-  return dir;
-}
 
 function report(label: string, d: ExternalDiff): void {
   /* eslint-disable no-console */
@@ -319,7 +300,7 @@ describe.skipIf(!ORACLE || !tools.ctags.available || !tools.scipTs.available)(
       "measures create-t3-turbo against a compiler-backed authority",
       { timeout: 1_800_000 },
       () => {
-        const dir = clonePinned("t3-oss/create-t3-turbo", "8f945b7bb3bfb3ca8358d48b1ff0214079bc11ee");
+        const dir = clonePinned({ slug: "t3-oss/create-t3-turbo", sha: "8f945b7bb3bfb3ca8358d48b1ff0214079bc11ee" });
         const d = diffThreeWay(dir, "t3-oss/create-t3-turbo");
         // A failed install or a broken index is a SKIP with a reason, never a
         // red suite — but the reason has to reach the reader.
@@ -364,19 +345,19 @@ const CTAGS_REPOS: { slug: string; sha: string; minCtagsRecall: number }[] = [
   { slug: "nrwl/nx-examples", sha: "0808ace9640cdae6fbbc9b000292383ea6d78c9f", minCtagsRecall: 0.6 }, // measured 0.6880
   { slug: "t3-oss/create-t3-turbo", sha: "8f945b7bb3bfb3ca8358d48b1ff0214079bc11ee", minCtagsRecall: 0.65 }, // measured 0.7244
   {
-    // The lowest recall of the six, and the clearest demonstration that a ctags
-    // gap is not automatically OUR gap: the misses are overwhelmingly
-    // function-body `const`s and quoted eslint-config object keys, which ctags
-    // tags and a definition index deliberately does not.
-    slug: "socialgouv/code-du-travail-numerique",
-    sha: "886297ad7ce94d6377863d8fbf88e24f696dd3b7",
-    minCtagsRecall: 0.55, // measured 0.6086
+    // In place of socialgouv/code-du-travail-numerique (measured 0.6086), no
+    // longer public. Its misses read the same way: 1,130 of 1,652 are ctags'
+    // `constant` kind, function-body `const`s a definition index deliberately
+    // leaves out, and the rest mostly object-literal keys and import aliases.
+    slug: "excalidraw/excalidraw",
+    sha: "817d8c553c3389650f8b4503984a6d4a5d2f0c11",
+    minCtagsRecall: 0.65, // measured 0.7164
   },
 ];
 
 describe.skipIf(!ORACLE || !tools.ctags.available)("breadth differential: ours vs universal-ctags", () => {
   it.each(CTAGS_REPOS)("$slug", { timeout: 900_000 }, ({ slug, sha, minCtagsRecall }) => {
-    const d = diffCtags(clonePinned(slug, sha), slug);
+    const d = diffCtags(clonePinned({ slug, sha }), slug);
     if (!d) {
       // eslint-disable-next-line no-console
       console.log(`${slug}: ctags diff unavailable: ${lastFailure()}`);
