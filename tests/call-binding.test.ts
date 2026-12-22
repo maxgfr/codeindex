@@ -1161,6 +1161,16 @@ describe("a call on a type the repo does not declare", () => {
     );
   });
 
+  it("C#: an alias names the class of its own namespace, not a homonym nearer to the call", () => {
+    const logger = (ns: string, base = ""): string => `namespace ${ns} { public class Logger${base} { public static void WriteLog() {} } }\n`;
+    const use = cs("using Log = A.Logger;", "Log.WriteLog();", "new Log().WriteLog();");
+    const src = { "src/A.cs": logger("A"), "test/B.cs": logger("B") };
+    expect(calls({ ...src, "test/T.cs": use })).toEqual(["3 src/A.cs Logger.WriteLog", "4 src/A.cs .Logger", "4 src/A.cs Logger.WriteLog"]);
+    // A member its base declares is still reached, wherever that is.
+    const base = { "src/Root.cs": "namespace C { public class Root { public static void Close() {} } }\n", "src/A.cs": logger("A", " : C.Root"), "test/B.cs": logger("B") };
+    expect(calls({ ...base, "test/T.cs": cs("using Log = A.Logger;", "Log.Close();") })).toEqual(["3 src/Root.cs Root.Close"]);
+  });
+
   it("C#: a type written after its namespace is that type", () => {
     const src = {
       "src/Ext.cs": "namespace App { public static class Ext { public static bool Exists(this Repo r, string s) => true; } }\n",

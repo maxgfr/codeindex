@@ -1268,8 +1268,12 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       // `ClrType.IsNullable()` for `this Type`). `Assert.Contains()` is no
       // extension's.
       if (family === "csharp" && how.typed && !recall) {
-        const all = (byName.get(callee) ?? []).filter((d) => d.exported && familyOf(d.lang) === family && d.file !== f.rel);
+        let all = (byName.get(callee) ?? []).filter((d) => d.exported && familyOf(d.lang) === family && d.file !== f.rel);
         if (receiver === "super") for (const d of protectedNamed(callee)) if (d.file !== f.rel) all.push(d);
+        // `using Log = A.Logger;` says which `Logger`: not one of another
+        // namespace. A member of its bases may be declared anywhere.
+        const from = aliases.names.get(receiver ?? "")?.files;
+        if (from?.length) all = all.filter((d) => from.includes(d.file) || (d.parent !== undefined && lastSegment(d.parent) !== typeHint));
         let found = membersOfType(all);
         if (!found.length)
           found = all.filter((d) => (how.built === true ? EXTENSION.test(d.signature ?? "") : extendsNamed(d)));

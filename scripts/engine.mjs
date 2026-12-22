@@ -17013,10 +17013,12 @@ function createCallBinder(scan2, pairs, opts = {}) {
         }
       }
       if (family === "csharp" && how.typed && !recall) {
-        const all = (byName.get(callee) ?? []).filter((d) => d.exported && familyOf(d.lang) === family && d.file !== f.rel);
+        let all = (byName.get(callee) ?? []).filter((d) => d.exported && familyOf(d.lang) === family && d.file !== f.rel);
         if (receiver === "super") {
           for (const d of protectedNamed(callee)) if (d.file !== f.rel) all.push(d);
         }
+        const from = aliases.names.get(receiver ?? "")?.files;
+        if (from?.length) all = all.filter((d) => from.includes(d.file) || d.parent !== void 0 && lastSegment(d.parent) !== typeHint);
         let found = membersOfType(all);
         if (!found.length)
           found = all.filter((d) => how.built === true ? EXTENSION.test(d.signature ?? "") : extendsNamed(d));
