@@ -645,6 +645,78 @@ describe("a receiver is named only where the source names one", () => {
   });
 });
 
+// tree-sitter-c-sharp 0.25 moved everything after the `?` INSIDE the
+// conditional access: the callee of `x?.Run()` is the binding `.Run`, and `x`
+// the condition of a node above the call. Read off the callee alone, every
+// `?.` call lost its receiver and bound to a same-file method of that name.
+describe("a C# call through ?. keeps the receiver its condition states", () => {
+  const SRC = `class Repo {
+  public void Save() {}
+  public Repo Next;
+  public Repo Find() { return this; }
+}
+class Svc {
+  void Save() {}
+  void M(Repo x, Repo[] xs) {
+    x?.Save();
+    x?.Next.Save();
+    x?.Next?.Save();
+    x.Next?.Save();
+    x?.Next!.Save();
+    x?.Find()?.Save();
+    x?.Find().Save();
+    xs?[0].Save();
+    this?.Save();
+    x?.Find(xs?.Pick());
+    x?
+      .Save();
+  }
+}
+`;
+  let dir: string;
+  let local: RepoScan;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "ci-call-binding-conditional-"));
+    writeFileSync(join(dir, "s.cs"), SRC);
+    local = scanRepo(dir);
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("reads each shape of chain", () => {
+    const calls = local.files[0]!.calls!.map((c) => [c.line, c.name, c.receiver ?? "-"]).sort((a, b) => (a[0] as number) - (b[0] as number));
+    expect(calls).toEqual([
+      [9, "Save", "x"],
+      [10, "Save", "Next"],
+      [11, "Save", "Next"],
+      [12, "Save", "Next"],
+      [13, "Save", "Next"],
+      [14, "Find", "x"],
+      [14, "Save", "?"],
+      [15, "Find", "x"],
+      [15, "Save", "?"],
+      [16, "Save", "?"],
+      [17, "Save", "this"],
+      [18, "Find", "x"],
+      [18, "Pick", "xs"],
+      [20, "Save", "x"],
+    ]);
+  });
+
+  it.each([
+    ["x?.Save()", "External x"],
+    ["x?[Save]()", "External x, int Save"],
+  ])("binds %s to nothing in the caller's own class", (call, params) => {
+    const only = mkdtempSync(join(tmpdir(), "ci-call-binding-conditional-edge-"));
+    try {
+      writeFileSync(join(only, "s.cs"), `class Svc {\n  void Save() {}\n  void M(${params}) {\n    ${call};\n  }\n}\n`);
+      const scan = scanRepo(only);
+      expect(buildSymbolGraph(scan, importPairsFor(scan)).edges.filter((e) => e.kind === "calls")).toEqual([]);
+    } finally {
+      rmSync(only, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("a construction call binds the method of the type it builds", () => {
   it("Python's Parser(t).parse() reaches Parser.parse", () => {
     const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-ctor-"));

@@ -8630,6 +8630,7 @@ function readName(node) {
   if (node.type === "generic_type") return readName(node.childForFieldName("type") ?? kids[0]);
   if (isGoInstantiation(node)) return readName(node.childForFieldName("operand"));
   if (node.type === "index_expression" && node.childForFieldName("operand")) return void 0;
+  if (node.type === "element_binding_expression") return void 0;
   const seg = node.childForFieldName("name") ?? node.childForFieldName("property") ?? node.childForFieldName("attribute") ?? node.childForFieldName("field") ?? // Callee wrappers that point at the real callee via a `function` field:
   // scala's generic_function (`foo[Int](x)`) and a curried/chained
   // call_expression callee (`curried(a)(b)`) — descend to the inner name
@@ -8650,6 +8651,7 @@ function readReceiver(node, onCallNode = false, typeCalls) {
   if (node.type === "navigation_expression") [obj, field] = [node.namedChildren[0], "object"];
   else if (node.type === "dot") [obj, field] = [node.childForFieldName("left"), "object"];
   else if (node.type === "scoped_call_expression") [obj, field] = [node.childForFieldName("scope"), "object"];
+  else if (node.type === "member_binding_expression") [obj, field] = [conditionOf(node), "condition"];
   else {
     for (const candidate of RECEIVER_FIELDS) {
       obj = node.childForFieldName(candidate);
@@ -8665,6 +8667,14 @@ function readReceiver(node, onCallNode = false, typeCalls) {
   if (obj.type === "super" || obj.type === "crate" && node.type === "scoped_identifier") return obj.type;
   if (obj.type === "self" && node.type === "scoped_identifier") return void 0;
   return receiverOf(obj, typeCalls);
+}
+function conditionOf(binding) {
+  for (let child = binding, n = binding.parent; n; child = n, n = n.parent) {
+    if (n.type !== "conditional_access_expression") continue;
+    const condition = n.childForFieldName("condition");
+    if (condition && condition.startIndex !== child.startIndex) return condition;
+  }
+  return null;
 }
 function receiverOf(start2, typeCalls) {
   let obj = start2;

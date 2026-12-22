@@ -157,6 +157,8 @@ export function readName(node: TSNode | null): string | undefined {
   // value no name here says — not the index, as the last-child rule read it.
   if (isGoInstantiation(node)) return readName(node.childForFieldName("operand"));
   if (node.type === "index_expression" && node.childForFieldName("operand")) return undefined;
+  // C#'s `h?[key]()`, under grammar 0.25 a call on the binding `[key]` alone.
+  if (node.type === "element_binding_expression") return undefined;
   const seg =
     node.childForFieldName("name") ??
     node.childForFieldName("property") ??
@@ -178,7 +180,7 @@ export function readName(node: TSNode | null): string | undefined {
 // member_expression, python attribute, java method_invocation, php member call),
 // go selector_expression's `operand`, rust field_expression's `value` and
 // scoped_identifier's `path`, c# member_access_expression's `expression` (and
-// conditional_access_expression's `condition`), c/c++ field_expression's
+// `?.` binding's enclosing `condition`, see conditionOf), c/c++ field_expression's
 // `argument`, ruby call's `receiver`, lua dot/method_index_expression's `table`
 // (scala's field_expression reuses `value`). Undefined for a bare callee;
 // "this"/"self" for a call on the enclosing instance.
@@ -214,6 +216,7 @@ export function readReceiver(node: TSNode | null, onCallNode = false, typeCalls?
   if (node.type === "navigation_expression") [obj, field] = [node.namedChildren[0]!, "object"];
   else if (node.type === "dot") [obj, field] = [node.childForFieldName("left"), "object"];
   else if (node.type === "scoped_call_expression") [obj, field] = [node.childForFieldName("scope"), "object"];
+  else if (node.type === "member_binding_expression") [obj, field] = [conditionOf(node), "condition"];
   else {
     for (const candidate of RECEIVER_FIELDS) {
       obj = node.childForFieldName(candidate);
@@ -238,8 +241,24 @@ export function readReceiver(node: TSNode | null, onCallNode = false, typeCalls?
   return receiverOf(obj, typeCalls);
 }
 
+// What a C# `?.` binding is read from. Since tree-sitter-c-sharp 0.25 the
+// conditional access wraps the whole chain after the `?`: `x?.Run()` is
+// `x ? (.Run())`, the callee is the binding `.Run` alone, and `x` is the
+// `condition` of the access around it. Climb to the nearest access the binding
+// is NOT the condition of: in `x?.repo?.Save()`, `.repo` is itself the
+// condition of the inner one. (Before 0.25 the callee was the conditional
+// access, whose `condition` RECEIVER_FIELDS reads.)
+function conditionOf(binding: TSNode): TSNode | null {
+  for (let child = binding, n = binding.parent; n; child = n, n = n.parent) {
+    if (n.type !== "conditional_access_expression") continue;
+    const condition = n.childForFieldName("condition");
+    if (condition && condition.startIndex !== child.startIndex) return condition;
+  }
+  return null;
+}
+
 // The fields a grammar keeps a callee's object under, in the order they are
-// tried. `condition` is C#'s `x?.Run()`; `package` Go's qualified type, the
+// tried. `condition` is C#'s `x?.Run()` before grammar 0.25; `package` Go's qualified type, the
 // callee of a generic call (`pkg.Fn[T](x)`).
 const RECEIVER_FIELDS = ["object", "operand", "value", "path", "expression", "argument", "receiver", "table", "condition", "package"] as const;
 
