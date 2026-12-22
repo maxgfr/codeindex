@@ -2599,18 +2599,21 @@ function extractImports(ext, content) {
     let inBlock = false;
     let inComment = false;
     for (const line2 of lines) {
-      let code = line2;
-      if (inComment) {
-        const end = code.indexOf("*/");
-        if (end < 0) continue;
-        inComment = false;
-        code = code.slice(end + 2);
-      }
-      code = code.replace(/\/\*.*?\*\/|\/\/.*$/g, " ");
-      const open = code.indexOf("/*");
-      if (open >= 0) {
+      let code = "";
+      for (let at = 0; ; ) {
+        if (inComment) {
+          const end = line2.indexOf("*/", at);
+          if (end < 0) break;
+          inComment = false;
+          at = end + 2;
+        }
+        const opener = /\/[/*]/g;
+        opener.lastIndex = at;
+        const open = opener.exec(line2);
+        code += `${line2.slice(at, open?.index)} `;
+        if (!open || open[0] === "//") break;
         inComment = true;
-        code = code.slice(0, open);
+        at = open.index + 2;
       }
       const t = code.trim();
       if (!inBlock && /^(?:func|type|var|const)\b/.test(t)) break;

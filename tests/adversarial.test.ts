@@ -90,6 +90,13 @@ describe("perf: linear on adversarial input", () => {
     expect(ms).toBeLessThan(1500);
   });
 
+  // The comments of a Go line were matched from every `/*`, each time to the
+  // end of the line: 100k unclosed ones took 7.6 s.
+  it("perf: one Go line of 100k comment openers", () => {
+    const { ms } = timed(() => extractImports(".go", `package p\n${"/* ".repeat(100_000)}\n`));
+    expect(ms).toBeLessThan(1500);
+  });
+
   // Greedy longest-match wordpiece tried every end for every start: cubic on a
   // word the vocabulary keeps matching piece by piece.
   it("perf: an 8,000-character word through the embedding tokenizer", () => {

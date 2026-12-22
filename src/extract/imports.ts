@@ -631,18 +631,21 @@ export function extractImports(ext: string, content: string): RawRef[] {
     for (const line of lines) {
       // A package's doc comment shows how to import it: `import "…"` in one is
       // an example, and a commented-out line of a block imports nothing.
-      let code = line;
-      if (inComment) {
-        const end = code.indexOf("*/");
-        if (end < 0) continue;
-        inComment = false;
-        code = code.slice(end + 2);
-      }
-      code = code.replace(/\/\*.*?\*\/|\/\/.*$/g, " ");
-      const open = code.indexOf("/*");
-      if (open >= 0) {
+      let code = "";
+      for (let at = 0; ; ) {
+        if (inComment) {
+          const end = line.indexOf("*/", at);
+          if (end < 0) break;
+          inComment = false;
+          at = end + 2;
+        }
+        const opener = /\/[/*]/g;
+        opener.lastIndex = at;
+        const open = opener.exec(line);
+        code += `${line.slice(at, open?.index)} `;
+        if (!open || open[0] === "//") break;
         inComment = true;
-        code = code.slice(0, open);
+        at = open.index + 2;
       }
       const t = code.trim();
       // Imports come before every other declaration; an `import` further down
