@@ -2,7 +2,7 @@ import type { CodeLiteral, CodeSymbol, ImportAlias, RawRef, RawRelation } from "
 import { LiteralCollector, unquote } from "../extract/literals.js";
 import { byStr } from "../sort.js";
 import { grammarKeyFor, grammarKeyForExt, grammarReady, parserFor } from "./loader.js";
-import { COMMENT_NODE, IDENT_LEAF, nameOf, readName, readReceiver, type TSNode } from "./node.js";
+import { COMMENT_NODE, IDENT_LEAF, nameOf, onCsharpValue, readName, readReceiver, type TSNode } from "./node.js";
 import { FUNCTION_KINDS, FUNCTION_VALUE_TYPES, PUBLIC_MEMBER_KINDS, SPECS, luaMember, type LangSpec } from "./specs.js";
 import { declHeader } from "./signature.js";
 import { docCommentFor, docstringFor } from "./doc.js";
@@ -23,7 +23,7 @@ export interface AstResult {
   // graph, resolved globally later. Always present (empty when the grammar has no
   // `calls` mapping), mirroring how `idents` is always present. `receiver` is the
   // immediate receiver of a qualified call (`axios.get(...)` → "axios").
-  calls: { name: string; line: number; receiver?: string }[];
+  calls: { name: string; line: number; receiver?: string; onValue?: true }[];
   // JS/TS named-import bindings — always present (empty for non-JS/TS).
   importedNames: string[];
   // Import bindings that rename (src/ast/aliases.ts) — always present (empty
@@ -177,7 +177,7 @@ function isStatementString(node: TSNode): boolean {
 // order, so every name a file calls stays bindable by the caller index, the call
 // edges and dead code; the rest of the budget then goes in source order. Shared
 // with the regex tier, so both keep the same sites.
-export function capCallSites<T extends { name: string; line: number; receiver?: string }>(sites: T[], max: number): T[] {
+export function capCallSites<T extends { name: string; line: number; receiver?: string; onValue?: true }>(sites: T[], max: number): T[] {
   let kept = sites.slice();
   if (sites.length > max) {
     const keep = new Uint8Array(sites.length);
@@ -197,7 +197,7 @@ export function capCallSites<T extends { name: string; line: number; receiver?: 
     }
     kept = sites.filter((_, i) => keep[i] === 1);
   }
-  return kept.sort((a, b) => byStr(a.name, b.name) || a.line - b.line || byStr(a.receiver ?? "", b.receiver ?? ""));
+  return kept.sort((a, b) => byStr(a.name, b.name) || a.line - b.line || byStr(a.receiver ?? "", b.receiver ?? "") || Number(a.onValue ?? 0) - Number(b.onValue ?? 0));
 }
 
 function collectAll(
@@ -217,15 +217,15 @@ function collectAll(
   // noise a length floor used to guard against here. A bare `_` stays out: a
   // discard, or gettext's and lodash's alias — never a definition to reach; nor
   // is a bare `$`, jQuery's, left out by the regex tier too.
-  const addCall = (name: string | undefined, node: TSNode, receiver?: string): void => {
+  const addCall = (name: string | undefined, node: TSNode, receiver?: string, onValue?: boolean): void => {
     if (!name || name === "_" || name === "$" || !CALL_NAME.test(name)) return;
     const line = node.startPosition.row + 1;
     // The receiver is part of the key: `incremental.NewProgram(compiler.NewProgram())`
     // is two calls to two packages, and keeping one hid the other's caller.
-    const key = `${name} ${line} ${receiver ?? ""}`;
+    const key = `${name} ${line} ${receiver ?? ""}${onValue ? " value" : ""}`;
     if (callSeen.has(key)) return;
     callSeen.add(key);
-    calls.push(receiver ? { name, line, receiver } : { name, line });
+    calls.push(receiver ? { name, line, receiver, ...(onValue ? { onValue } : {}) } : { name, line });
   };
 
   // Prose vocabulary, in source order (see MAX_TERMS on why order matters).
@@ -321,7 +321,8 @@ function collectAll(
         // is nothing, and this site — visited first, so the inner one dedupes
         // away — would read as a bare `ensure_sync()`.
         const inner = callee && spec.calls![callee.type] === "function" ? callee.childForFieldName("function") : null;
-        addCall(readName(callee), node, readReceiver(inner ?? callee, false, spec.typeCalls) ?? readReceiver(node, true, spec.typeCalls));
+        const receiver = readReceiver(inner ?? callee, false, spec.typeCalls) ?? readReceiver(node, true, spec.typeCalls);
+        addCall(readName(callee), node, receiver, spec.lang === "csharp" && onCsharpValue(callee, receiver));
       } else if (how === "member") {
         addCall(readName(node.childForFieldName("name")), node, readReceiver(node, false, spec.typeCalls));
       } else if (how === "constructor") {

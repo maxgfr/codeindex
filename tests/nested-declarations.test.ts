@@ -48,6 +48,18 @@ const HIT: Record<string, string[]> = {
 
 const extract = (ext: string, src: string) => extractAst("x" + ext, ext, src)!;
 
+// The C# grammar can give up on a class for one line it does not know: what it
+// did read is listed under an ERROR node.
+describe("a C# file the grammar cannot fully parse", () => {
+  it("keeps the methods it did read", async () => {
+    await ensureGrammars([...allGrammarKeys()]);
+    const src =
+      "namespace App;\n\npublic class Svc(int n)\n{\n    public void One() { }\n\n    public void Two()\n    {\n" +
+      "        var q = from a in xs select new { a, b = @@ };\n        if (x) {\n    }\n\n    public void Three() { }\n}\n";
+    expect(extractAst("a.cs", ".cs", src)?.symbols.map((s) => s.name)).toEqual(expect.arrayContaining(["One", "Two"]));
+  });
+});
+
 describe("a declaration inside a statement is indexed", () => {
   beforeAll(() => ensureGrammars(allGrammarKeys()));
 

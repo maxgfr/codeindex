@@ -245,6 +245,16 @@ export function readReceiver(node: TSNode | null, onCallNode = false, typeCalls?
   return receiverOf(obj, typeCalls);
 }
 
+// Whether the capitalised receiver of a C# call is a value whatever its name
+// reads like: the property of `x.Services.AddApp()`, a construction, a cast. A
+// bare `Services` may be the enclosing object's property or a type.
+export function onCsharpValue(callee: TSNode | null, receiver: string | undefined): boolean {
+  if (!callee || receiver === undefined || !/^[A-Z]/.test(receiver)) return false;
+  let obj = callee.type === "member_binding_expression" ? conditionOf(callee) : callee.childForFieldName("expression");
+  while (obj && obj.namedChildren.length === 1 && (TRANSPARENT.test(obj.type) || obj.type === "postfix_unary_expression")) obj = obj.namedChildren[0]!;
+  return obj !== null && !/^(?:identifier|generic_name|predefined_type)$/.test(obj.type);
+}
+
 // What a C# `?.` binding is read from. Since tree-sitter-c-sharp 0.25 the
 // conditional access wraps the whole chain after the `?`: `x?.Run()` is
 // `x ? (.Run())`, the callee is the binding `.Run` alone, and `x` is the
@@ -297,14 +307,14 @@ function receiverOf(start: TSNode, typeCalls: TypeCalls | undefined): string | u
     // name: the receiver the regex tier, Python (`self`) and PHP (`$this`)
     // already record. Without it `this.save()` read as the bare `save()` and
     // bound to a same-file FUNCTION of that name instead of the class's own
-    // method. C#'s `base.f()` stays a call in the class's own scope.
+    // method.
     if (obj.type === "this") return thisReceiver(obj);
     const self = SELF_NODE.exec(obj.type);
     if (self) return self[1];
     if (/^super(?:_expression)?$/.test(obj.type)) return "super";
     // Elixir's `__MODULE__.f()` is a call on the enclosing module.
     if (obj.text === "__MODULE__") return "self";
-    if (BASE_NODE.test(obj.type)) return undefined;
+    if (BASE_NODE.test(obj.type)) return "super"; // C#'s `base.f()`
     // Ruby's `@repo`, `@@registry` and `$stdout` are leaves of their own node
     // types; a literal is a leaf with no name.
     if (IDENT_LEAF.test(obj.type) || RUBY_VARIABLE.test(obj.type)) return receiverName(obj.text) ?? UNNAMED_RECEIVER;

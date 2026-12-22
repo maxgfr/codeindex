@@ -58,6 +58,14 @@ describe("perf: linear on adversarial input", () => {
     expect(ms).toBeLessThan(1500);
   });
 
+  // `\s*\(?\s*` split a run of spaces every possible way before giving up:
+  // 12 s for one `require` followed by 100k of them.
+  it("perf: a PHP require followed by 100k spaces and no path", () => {
+    const { value, ms } = timed(() => extractImports(".php", `<?php\nrequire${" ".repeat(100_000)}$x;\nrequire 'a.php';\n`));
+    expect(value.map((r) => r.spec)).toEqual(["./a.php"]);
+    expect(ms).toBeLessThan(1500);
+  });
+
   it("perf: 100k whitespace-only lines before a markdown link reference", () => {
     const { value, ms } = timed(() => extractMarkdown(" \n".repeat(100_000) + "x\n[a]: ./x.md\n\nsee [a]\n"));
     expect(value.refs.map((r) => r.spec)).toContain("./x.md");

@@ -1,6 +1,6 @@
 declare const ENGINE_VERSION = "2.32.6";
 declare const SCHEMA_VERSION = 5;
-declare const EXTRACTOR_VERSION = 29;
+declare const EXTRACTOR_VERSION = 30;
 declare const UNNAMED_RECEIVER = "?";
 type FileKind = "code" | "doc" | "config" | "asset" | "other";
 type EdgeKind = "contains" | "doc-link" | "import" | "call" | "extends" | "implements" | "use" | "mention";
@@ -74,6 +74,7 @@ interface FileRecord {
         name: string;
         line: number;
         receiver?: string;
+        onValue?: true;
     }[];
     importedNames?: string[];
     importAliases?: ImportAlias[];
@@ -586,6 +587,7 @@ interface AstResult {
         name: string;
         line: number;
         receiver?: string;
+        onValue?: true;
     }[];
     importedNames: string[];
     importAliases: ImportAlias[];

@@ -148,6 +148,21 @@ function readPhp(node: TSNode, out: ImportAlias[]): void {
   }
 }
 
+// C#: `using Assert = App.Testing.XAssert;`, at the top of a file or of a
+// namespace. Kept when the two names agree as well: `using JsonSerializer =
+// System.Text.Json.JsonSerializer;` says which of two homonyms the file means.
+function readCsharp(node: TSNode, out: ImportAlias[]): void {
+  if (node.type === "using_directive") {
+    const alias = node.childForFieldName("name");
+    const target = alias && node.namedChildren.find((c) => c.startIndex > alias.startIndex);
+    if (!alias || !target) return;
+    const from = target.text.replace(/^global::/, "").replace(/<[^]*>$/, "");
+    if (/^[A-Za-z_][\w.]*$/.test(from)) out.push({ local: alias.text, name: from.slice(from.lastIndexOf(".") + 1), from });
+  } else if (/^(?:file_scoped_)?namespace_declaration$|^declaration_list$|^preproc_/.test(node.type)) {
+    for (const c of node.namedChildren) readCsharp(c, out);
+  }
+}
+
 /** The import aliases a file's top level binds, deduped and sorted (local, name, from). */
 export function readImportAliases(root: TSNode, lang: string): ImportAlias[] {
   const read =
@@ -161,7 +176,9 @@ export function readImportAliases(root: TSNode, lang: string): ImportAlias[] {
             ? (node: TSNode, out: ImportAlias[]) => readRust(node, out)
             : lang === "php"
               ? readPhp
-              : undefined;
+              : lang === "csharp"
+                ? readCsharp
+                : undefined;
   if (!read) return [];
   const found: ImportAlias[] = [];
   for (const node of root.namedChildren) read(node, found);

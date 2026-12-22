@@ -209,6 +209,25 @@ describe("PHP import scan", () => {
     expect(specs(".php", src)).toEqual(["./a.php", "./b.php", "./c.php", "./d.php", "./e.php", "./f.php", "./g.php", "./h.php", "./i.php", "./j.php", "./k.php", "./l.php", "./m.php"]);
   });
 
+  it("PHP: a require is code wherever it stands outside a string, a comment and the HTML", () => {
+    const src = [
+      "<p>Don't require 'html.php'</p>",
+      "<?PHP require 'a.php'; ?>",
+      "<p>It's <?= include 'b.php' ?> isn't it</p>",
+      "<?php",
+      "function f() { RETURN REQUIRE 'c.php'; }",
+      "switch (1) { case require 'd.php': $x = clone require 'e.php'; $y = 2 * require 'f.php'; }",
+      "$s = \"x => require 'no1.php'\"; $t = 'x => require \\'no2.php\\'';",
+      "$h = <<<EOT\n  x => require 'no3.php'; isn't\n  EOT;",
+      "# => require 'no4.php'",
+      "#[Attr] require 'g.php';",
+      "// ends here ?> require 'no5.php' <?php require 'h.php';",
+      "$xml = '<?xml version=\"1.0\"?>'; require 'i.php';",
+      "class A { function require($a = 'no6.php') {} } A::require('no7.php'); $require('no8.php'); my_include('no9.php');",
+    ].join("\n");
+    expect(specs(".php", src)).toEqual(["./a.php", "./b.php", "./c.php", "./d.php", "./e.php", "./f.php", "./g.php", "./h.php", "./i.php"]);
+  });
+
   it("expands group and comma uses, skips trait uses, captures directory-anchored includes", () => {
     const src = [
       "<?php",

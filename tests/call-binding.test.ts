@@ -995,6 +995,144 @@ describe("the partial declarations of one C# type", () => {
     expect(
       bound({ "a/Doc.cs": "namespace A;\npartial class Doc { }\n", "b/Doc.cs": "namespace B;\npartial class Doc { }\n", "test/T.cs": USE }),
     ).toEqual([]);
+    // Nested in a type of the same name, the namespace is all that differs;
+    // between `Doc` and `Doc<T>`, the type parameters.
+    const nested = (ns: string) => `namespace ${ns} {\n  public partial class Outer { public partial class Doc { } }\n}\n`;
+    expect(bound({ "a/Doc.cs": nested("A"), "b/Doc.cs": nested("B"), "test/T.cs": USE })).toEqual([]);
+    expect(bound({ "a/Doc.cs": nested("A"), "a/Doc.More.cs": nested("A"), "test/T.cs": USE })).toEqual(["test/T.cs call a/Doc.cs", "test/T.cs extends a/Doc.cs"]);
+    expect(
+      bound({ "a/Doc.cs": part("A", "partial "), "a/DocOfT.cs": "namespace A {\n  public partial class Doc<T> { }\n}\n", "test/T.cs": USE }),
+    ).toEqual([]);
+  });
+});
+
+// The class a call is made on says whose method it is, or that it is nobody's
+// here. C# writes a property in the same capitals as a type, so a name that any
+// declaration gives a value stays a variable.
+describe("a call on a type the repo does not declare", () => {
+  const calls = (files: Record<string, string>): string[] => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-external-"));
+    try {
+      for (const [rel, src] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, rel)), { recursive: true });
+        writeFileSync(join(dir, rel), src);
+      }
+      const local = scanRepo(dir);
+      const out: string[] = [];
+      for (const e of buildCallerIndex(local, importPairsFor(local)).values())
+        for (const c of e.callers) if (c.file.startsWith("test/")) out.push(`${c.line} ${e.def.file} ${e.def.parent ?? ""}.${e.def.name}`);
+      return out.sort();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const cs = (head: string, ...body: string[]): string =>
+    `${head}\nnamespace App.Tests { class T : Base { void Run(dynamic x) {\n${body.join("\n")}\n} } }\n`;
+
+  it("C#: Assert.Equal is not the one method of the repo named Equal", () => {
+    const src = { "src/Cmp.cs": "namespace App { public class Cmp { public void Equal() {} } }\n" };
+    expect(calls({ ...src, "test/T.cs": cs("using Xunit;", "Assert.Equal(1, 2);", "Xunit.Assert.Equal(1, 2);", "new Checker().Equal();") })).toEqual([]);
+    // A variable says nothing of its type: the only `Equal` there is.
+    expect(calls({ ...src, "test/T.cs": cs("", "x.Equal();") })).toEqual(["3 src/Cmp.cs Cmp.Equal"]);
+  });
+
+  it("C#: a known type reaches its members, its bases' and extension methods", () => {
+    expect(
+      calls({
+        "src/Base.cs": "namespace App { public class Root { public static void Make() {} } }\n",
+        "src/Doc.cs": "namespace App { public partial class Doc : Root { public static void Load() {} } }\n",
+        "src/Doc.Async.cs": "namespace App { public partial class Doc { public static void LoadAsync() {} } }\n",
+        "src/Ext.cs": "namespace App { public static class Ext { public static void Print([NotNull] this Doc d, int n) {} } }\n",
+        "src/Other.cs": "namespace App { public class Other { public static void Parse() {} } }\n",
+        "test/T.cs": cs("", "Doc.Load();", "Doc.LoadAsync();", "Doc.Make();", "new Doc().Print(1);", "Doc.Parse();"),
+      }),
+    ).toEqual(["3 src/Doc.cs Doc.Load", "4 src/Doc.Async.cs Doc.LoadAsync", "5 src/Base.cs Root.Make", "6 src/Doc.cs .Doc", "6 src/Ext.cs Ext.Print"]);
+  });
+
+  it("C#: base.X() is the base's X, never the override it is called from", () => {
+    const src = {
+      "src/Root.cs": "namespace App { public class Root { public virtual void Setup() {} public virtual void Close() {} } }\n",
+      "src/Base.cs": "namespace App { public class Base : Root { public virtual void Run() {} } }\n",
+      "src/Other.cs": "namespace App { public class Other { public void Dispose() {} public void Setup() {} } }\n",
+    };
+    const test = (head: string, tail = ""): string =>
+      `namespace App.Tests { ${head} {\npublic override void Run() { base.Run(); }\npublic override void Setup() { base.Setup(); }\npublic override void Dispose() { base.Dispose(); }\n${tail}} }\n`;
+    expect(calls({ ...src, "test/T.cs": test("class T : Base") })).toEqual(["2 src/Base.cs Base.Run", "3 src/Root.cs Root.Setup"]);
+    // Overridden on the way up: the nearest base's.
+    const nearest = { ...src, "src/Base.cs": src["src/Base.cs"].replace("Run() {}", "Run() {} public override void Setup() {}") };
+    expect(calls({ ...nearest, "test/T.cs": test("class T : Base") })).toEqual(["2 src/Base.cs Base.Run", "3 src/Base.cs Base.Setup"]);
+    expect(calls({ ...nearest, "src/Mid.cs": "namespace App { public class Mid : Base {} }\n", "test/T.cs": test("class T : Mid") })).toEqual([
+      "2 src/Base.cs Base.Run",
+      "3 src/Base.cs Base.Setup",
+    ]);
+    // An external base, or none stated: nothing of this repo's.
+    expect(calls({ ...src, "test/T.cs": test("class T : DbContext") })).toEqual([]);
+    expect(calls({ ...src, "test/T.cs": test("class T") })).toEqual([]);
+    // Stated by another part, and declared in this very file.
+    expect(calls({ ...src, "src/T.cs": "namespace App.Tests { public partial class T : Base {} }\n", "test/T.cs": test("partial class T") })).toEqual([
+      "2 src/Base.cs Base.Run",
+      "3 src/Root.cs Root.Setup",
+    ]);
+    expect(calls({ ...src, "test/T.cs": test("class T : Near", "}\nclass Near : Base { protected virtual void Dispose() {} ") })).toEqual([
+      "2 src/Base.cs Base.Run",
+      "3 src/Root.cs Root.Setup",
+      "4 test/T.cs Near.Dispose",
+    ]);
+  });
+
+  it("C#: a property is a variable, one of an outside type takes extension methods", () => {
+    expect(
+      calls({
+        "src/Base.cs": "namespace App { public class Base { protected Repo Store { get; } } }\n",
+        "src/Repo.cs": "namespace App { public class Repo { public void Save() {} } }\n",
+        "src/Ext.cs":
+          "namespace App { public static class Ext {\n" +
+          "public static void AddApp(this IServiceCollection s) {}\npublic static bool Max(this DbFunctions f, int n) => true;\n" +
+          "public static bool IsLocal(this HttpRequest r) => true;\npublic static bool IsNullable(this System.Type t) => true;\n} }\n",
+        "test/T.cs": cs("", "Store.Save();", "x.Services.AddApp();", "x.Services.Save();", "Math.Max(1);", "x?.Fn?.Max(1);", "Request.IsLocal();", "ClrType.IsNullable();"),
+      }),
+    ).toEqual(["3 src/Repo.cs Repo.Save", "4 src/Ext.cs Ext.AddApp", "7 src/Ext.cs Ext.Max", "8 src/Ext.cs Ext.IsLocal", "9 src/Ext.cs Ext.IsNullable"]);
+  });
+
+  it("C#: a type's member is found past its homonym in the same file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-homonym-"));
+    try {
+      writeFileSync(join(dir, "Asserts.cs"), "namespace App {\npublic class CheckA { public static void Eq() {} }\npublic class CheckB { public static void Eq() {} public static void Eq(int n) {} }\n}\n");
+      writeFileSync(join(dir, "T.cs"), cs("", "CheckB.Eq();"));
+      const local = scanRepo(dir);
+      const calls = buildSymbolGraph(local, importPairsFor(local)).edges.filter((e) => e.kind === "calls");
+      expect(calls.map((e) => e.to)).toEqual(["Asserts.cs#CheckB/Eq"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("C#: a using alias is the type it names, here or outside", () => {
+    const src = {
+      "src/Check.cs": "namespace App.Testing { public class XCheck { public static void Equal() {} } }\n",
+      "src/Json.cs": "namespace App { public class Json { public static void Parse() {} public class Node { public static void Read() {} } } }\n",
+    };
+    expect(calls({ ...src, "test/T.cs": cs("#if XUNIT\nusing Assert = App.Testing.XCheck;\n#endif\nusing N = App.Json.Node;", "Assert.Equal();", "N.Read();") })).toEqual([
+      "6 src/Check.cs XCheck.Equal",
+      "7 src/Json.cs Node.Read",
+    ]);
+    expect(calls({ ...src, "test/T.cs": cs("using Json = System.Text.Json.Document;", "Json.Parse();", "new Json();") })).toEqual([]);
+    expect(calls({ ...src, "test/T.cs": cs("", "Json.Parse();") })).toEqual(["3 src/Json.cs Json.Parse"]);
+  });
+
+  it("Java, Kotlin: List.of is not a method of the repo's one interface with an of", () => {
+    expect(
+      calls({
+        "src/Named.java": "package app;\npublic interface Named { static Named of() { return null; } }\n",
+        "test/T.java": "package app;\nclass T {\n  void run() {\n    List.of(1);\n    Named.of();\n  }\n}\n",
+      }),
+    ).toEqual(["5 src/Named.java Named.of"]);
+    expect(
+      calls({
+        "src/Task.kt": "package app\ninterface Task {\n  fun start()\n}\n",
+        "test/T.kt": "package app\nfun run() {\n  Thread { }.start()\n  Thread(1).start()\n}\n",
+      }),
+    ).toEqual([]);
   });
 });
 
