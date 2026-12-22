@@ -82,8 +82,11 @@ describe("grammar coverage", () => {
   // Every spec key the grammar does not declare, with the reason it is deliberate.
   // Pinned as an exact map so a NEW entry — the real signal, a grammar bump that
   // renamed or removed a node type our walk still keys on — fails this test,
-  // while these two known, documented cases do not.
+  // while these known, documented cases do not.
   const EXPECTED_UNKNOWN_KEYS: Record<string, string[]> = {
+    // Tree-sitter's own node for what a grammar cannot parse: no grammar lists
+    // it. The C# one leaves a file's declarations under it.
+    c_sharp: ["ERROR"],
     // Cross-version compatibility, on purpose: interface method sets are
     // `method_spec` through tree-sitter-go 0.22 and `method_elem` from 0.23. Both
     // are listed in the spec so a bump in either direction cannot silently drop
