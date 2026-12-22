@@ -10,6 +10,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { buildArtifactsFromScan, type IndexArtifacts } from "../pipeline.js";
 import { scanRepo, scanSummary, type RepoScan, type ScanOptions, type ScanSummary } from "../scan.js";
 import { scanRepoParallel } from "../pool.js";
+import { linkTargetsHold } from "../link-targets.js";
 import { needsGrammarWarm, preloadSession, preloadSessionLazy, toCacheMap, type PersistedCacheEntry, type PersistedCacheMap } from "../preload.js";
 import type { WalkResult } from "../walk.js";
 import { ensureGrammars, grammarKeysForExts, grammarLandscape } from "../ast/loader.js";
@@ -313,12 +314,14 @@ export function getScan(repo: string, opts: SessionScanOptions = {}, walked?: Wa
   const hit = sessionGet(key);
   if (hit) {
     againstGrammars(hit);
-    if (walked && hit.walked === walked) {
+    // Asked even when the walk is the entry's own: it says nothing about them.
+    const linksHold = linkTargetsHold(repo, hit.scan.linkTargets);
+    if (walked && hit.walked === walked && linksHold) {
       syncCommit(hit, headCommit(repo));
       return hit.scan;
     }
     const fresh = scanRepo(repo, { ...opts, cache: hit.cacheMap, precomputedWalk: walked });
-    if (fresh.contentUnchanged) {
+    if (fresh.contentUnchanged && linksHold) {
       // Content proven identical → return the SAME object (object identity is
       // what keeps derived.ts's WeakMap and the memoized artifacts warm). A
       // stat-only drift (e.g. a bare touch) still refreshes the cache map so
@@ -366,7 +369,8 @@ export async function getScanParallel(
   const existing = sessionCaches.find((entry) => entry.key === key);
   if (existing) {
     againstGrammars(existing);
-    if (walked && existing.walked === walked) {
+    const linksHold = linkTargetsHold(repo, existing.scan.linkTargets);
+    if (walked && existing.walked === walked && linksHold) {
       syncCommit(existing, headCommit(repo));
       sessionGet(key);
       return existing.scan;
@@ -385,13 +389,13 @@ export async function getScanParallel(
     if (walked && needsGrammarWarm(walked, originalCache, opts.fullHash)) {
       await warm();
       const fresh = await scanRepoParallel(repo, { ...opts, cache: originalCache, precomputedWalk: walked });
-      if (fresh.contentUnchanged) return reuseUnchanged(fresh);
+      if (fresh.contentUnchanged && linksHold) return reuseUnchanged(fresh);
       sessionPut({ key, scan: fresh, cacheMap: toCacheMap(fresh), walked });
       return fresh;
     }
 
     const provisional = scanRepo(repo, { ...opts, cache: originalCache, precomputedWalk: walked });
-    if (provisional.contentUnchanged) {
+    if (provisional.contentUnchanged && linksHold) {
       return reuseUnchanged(provisional);
     }
     // With a walk, the metadata proof above established that only docs/config,

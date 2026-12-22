@@ -1,10 +1,10 @@
-import { existsSync } from "node:fs";
 import { posix } from "node:path";
 import { join } from "node:path";
 import type { RepoScan } from "./scan.js";
 import type { FileRecord } from "./types.js";
 import { readText } from "./walk.js";
 import { byStr } from "./sort.js";
+import { linkTargetExists, type LinkTargets } from "./link-targets.js";
 
 // Resolution outcome for a single ref. `external` ⇒ no edge (third-party,
 // stdlib, URL, in-page anchor). `dangling` ⇒ an edge that points nowhere real
@@ -130,6 +130,7 @@ export interface ResolveContext {
   // The repository on disk, for a doc link to a file the index does not hold
   // (an image, a binary): absent in a hand-built context.
   root?: string;
+  linkTargets?: LinkTargets; // the scan's record of what the disk answered there
   elixirModules?: Map<string, string>; // defmodule name -> the byStr-first file declaring it
   warnings: string[]; // build-time config issues (e.g. an unparseable tsconfig)
   // Memo of JS/TS resolutions keyed by "<importing dir>\0<spec>" — resolveJs is
@@ -960,6 +961,7 @@ export function buildResolveContext(scan: RepoScan): ResolveContext {
     dartPackages,
     luaRoots: [...luaRoots].sort(byLen),
     root: scan.root,
+    linkTargets: scan.linkTargets,
     svelteKitRoots: [...fileSet]
       .filter((rel) => /(?:^|\/)svelte\.config\.(?:js|ts|mjs|cjs)$/.test(rel))
       .map((rel) => (rel.includes("/") ? posix.dirname(rel) : ""))
@@ -1021,7 +1023,7 @@ export function resolveDocLink(fromRel: string, spec: string, ctx: ResolveContex
   // Nor to a file that exists but is not indexed — an image, a PDF, a file the
   // walk skips: no node to link to, and nothing broken. Every `![…](x.png)`
   // of a README read as a missing target.
-  if (ctx.root && [p, decoded].some((q) => existsSync(join(ctx.root!, q)))) return { kind: "external" };
+  if (ctx.root && [p, decoded].some((q) => linkTargetExists(ctx.root!, q, ctx.linkTargets))) return { kind: "external" };
   return { kind: "dangling", reason: "missing-target" };
 }
 

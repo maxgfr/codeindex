@@ -19,6 +19,7 @@ import { classify } from "./classify.js";
 import { inspectPersistedIndex, indexDirPath, verifiedBytes, INDEX_DIR, type PersistedMeta, type UnusableIndex } from "./preload.js";
 import { keptWalkedFiles, type ScanOptions } from "./scan.js";
 import { headCommit } from "./git.js";
+import { linkTargetsHold } from "./link-targets.js";
 import { predictedAst, readFreshness, treeDrift, type FileStamp, type TreeDrift } from "./freshness.js";
 
 export type IndexStaleness =
@@ -26,6 +27,7 @@ export type IndexStaleness =
   | "engine-version" // the artifacts were written by another engine version
   | "extraction" // some records were extracted at another tier or --max-calls
   | "files" // files were added, deleted or modified since the index
+  | "linked-files" // a file outside the index that a document links to appeared or went, or the index never recorded them
   | "graph.json" // missing, or not the bytes cache.json recorded
   | "symbols.json";
 
@@ -83,6 +85,7 @@ export function indexStatus(repo: string, opts: IndexStatusOptions = {}, indexDi
   if (meta.engineVersion !== ENGINE_VERSION) stale.push("engine-version");
   if (files.reextract) stale.push("extraction");
   if (files.added || files.deleted || files.modified) stale.push("files");
+  if (!meta.linkTargets || !linkTargetsHold(repo, meta.linkTargets)) stale.push("linked-files");
   if (!verifiedBytes(dir, "graph", meta.graphSha1)) stale.push("graph.json");
   if (!verifiedBytes(dir, "symbols", meta.symbolsSha1)) stale.push("symbols.json");
   return {

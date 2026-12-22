@@ -37,6 +37,7 @@ import {
 } from "./preload.js";
 import { indexStatus } from "./status.js";
 import { freshArtifacts, proveFresh, renderFreshness, FRESHNESS_FILE, type FreshnessScanOptions } from "./freshness.js";
+import { renderLinkTargets } from "./link-targets.js";
 import { classify } from "./classify.js";
 import { compatibleEntries, extractionProfile, sameExtractionProfile, sameGrammarStamps } from "./cache.js";
 import { walk, type WalkResult } from "./walk.js";
@@ -1347,7 +1348,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
     // old caches lacking them simply never take the fastpath below (their
     // per-file records are still reused). cache.json embeds mtimes, so it was
     // never cross-machine byte-reproducible — no determinism surface changes.
-    type CacheMeta = Pick<PersistedMeta, "engineVersion" | "commit" | "graphSha1" | "symbolsSha1" | "embed">;
+    type CacheMeta = Pick<PersistedMeta, "engineVersion" | "commit" | "graphSha1" | "symbolsSha1" | "embed" | "linkTargets">;
     await warmPresentGrammars();
     const modelDir = resolveEmbedModelDir(flags.repo);
     // A broken model.json must not fail the whole index: graph.json and
@@ -1418,7 +1419,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
     // freshness.json (see freshness.ts) for the cache.json now on disk: always
     // written after it, and only when its bytes change — so a fastpath run on an
     // index that predates it adds it, and an unchanged index rewrites nothing.
-    const writeFreshness = (out: Pick<CacheMeta, "graphSha1" | "symbolsSha1" | "embed">): void => {
+    const writeFreshness = (out: Pick<CacheMeta, "graphSha1" | "symbolsSha1" | "embed" | "linkTargets">): void => {
       let cacheStat: { size: number; mtimeMs: number };
       try {
         cacheStat = statSync(cachePath);
@@ -1434,7 +1435,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
       }
       if (current !== text) writeArtifact(freshnessPath, text);
     };
-    const writeCache = (out: Pick<CacheMeta, "graphSha1" | "symbolsSha1" | "embed">): void => {
+    const writeCache = (out: Pick<CacheMeta, "graphSha1" | "symbolsSha1" | "embed" | "linkTargets">): void => {
       // No prototype: a file named `__proto__` set the object's prototype
       // instead of adding a key, and never reached cache.json.
       const files: Record<string, CacheEntry> = Object.create(null);
@@ -1457,6 +1458,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
           symbolsSha1: out.symbolsSha1,
           embed: out.embed,
           extraction,
+          linkTargets: renderLinkTargets(out.linkTargets),
           files,
         }) + "\n",
       );
@@ -1466,8 +1468,8 @@ export async function runCli(rawArgv: string[]): Promise<void> {
     // FASTPATH GUARD — skip the whole downstream pipeline only when this scan
     // is proven identical to the run that wrote the on-disk artifacts:
     // contentUnchanged means this scan's records are object-identical to that
-    // run's; downstream is a pure function of (records, docText, commit,
-    // meta-opts) and the CLI never sets meta/previousCommunities;
+    // run's; downstream is a pure function of (records, docText, link targets,
+    // commit, meta-opts), the link targets are asked again, and the CLI never sets meta/previousCommunities;
     // engineVersion pins the version stamp; the shas prove the on-disk bytes
     // are that run's output (persistedArtifacts, the guard the read commands
     // use). graph.json also embeds the commit, so under a new HEAD over the
@@ -1499,7 +1501,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
     } else if (restampedGraph) {
       const graphJson = renderGraphJson(restampedGraph);
       writeArtifact(graphPath, graphJson);
-      writeCache({ graphSha1: sha1(graphJson), symbolsSha1: meta.symbolsSha1, embed: meta.embed });
+      writeCache({ graphSha1: sha1(graphJson), symbolsSha1: meta.symbolsSha1, embed: meta.embed, linkTargets: meta.linkTargets });
       process.stderr.write(
         `codeindex: ${scan.files.length} files → ${outDir}/graph.json + symbols.json${scan.capped ? " (capped)" : ""} (unchanged at a new commit — graph.json restamped, symbols.json reused)\n`,
       );
@@ -1528,7 +1530,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
       // cache.json is written LAST so its meta always describes artifacts that
       // are already on disk — a crash mid-way leaves stale meta whose shas
       // fail the guard on the next run (safe: it just rebuilds).
-      writeCache({ graphSha1: sha1(graphJson), symbolsSha1: sha1(symbolsJson), embed: embedMeta });
+      writeCache({ graphSha1: sha1(graphJson), symbolsSha1: sha1(symbolsJson), embed: embedMeta, linkTargets: scan.linkTargets });
       process.stderr.write(`codeindex: ${scan.files.length} files → ${outDir}/graph.json + symbols.json${embedNote}${scan.capped ? " (capped)" : ""}\n`);
       // Config the resolver could not use (an unparseable tsconfig, a missing
       // `extends` base…) turns resolvable imports into externals without a
