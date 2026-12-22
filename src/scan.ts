@@ -7,7 +7,7 @@ import { classify, MARKDOWN_EXT } from "./classify.js";
 import { extToLang } from "./lang/registry.js";
 import { compileDirExcludes, compileDirGlobs, compileGlobs } from "./glob.js";
 import { byKey } from "./sort.js";
-import type { LinkTargets } from "./link-targets.js";
+import { realPath, type LinkTargets } from "./link-targets.js";
 import { extractMarkdown } from "./extract/markdown.js";
 import { extractRst } from "./extract/rst.js";
 import { extractCode } from "./extract/code.js";
@@ -40,7 +40,8 @@ export interface RepoScan {
   // among `files` (see link-targets.ts). Empty after the scan: filled as links
   // are resolved. Absent in a hand-built scan.
   linkTargets?: LinkTargets;
-  // The files this run is about to write, which such a link finds present.
+  // The files this run is about to write (their real paths), which such a link
+  // finds present.
   outputs?: ReadonlySet<string>;
   // Change-tracking flags. DERIVED ONLY — they never influence records or
   // ordering, so artifacts stay byte-identical whether or not anyone reads them.
@@ -406,15 +407,24 @@ const isIndexArtifact = (name: string): boolean =>
 // which for an ancestor is outside the repo, so nothing is excluded at all.
 function selfIndexGuard(root: string, out: string | undefined): ((f: WalkedFile) => boolean) | undefined {
   if (!out) return undefined;
-  const dir = resolve(out);
-  const up = relative(dir, resolve(root));
+  const [at, dir] = [resolve(root), resolve(out)];
+  // The two as they are written, and as the disk knows them: `--repo /tmp/r
+  // --out /private/tmp/r/idx` is inside too.
+  const spelled = guardWithin(at, dir);
+  const [realAt, realDir] = [realPath(at), realPath(dir)];
+  const real = realAt === at && realDir === dir ? undefined : guardWithin(realAt, realDir);
+  return spelled && real ? (f) => spelled(f) || real(f) : (spelled ?? real);
+}
+
+function guardWithin(root: string, dir: string): ((f: WalkedFile) => boolean) | undefined {
+  const up = relative(dir, root);
   if (up === "") return (f) => !f.rel.includes("/") && isIndexArtifact(f.rel);
   if (up !== ".." && !up.startsWith(`..${sep}`) && !isAbsolute(up)) return undefined;
   // The out dir as the walk spells a rel: normalized by path.relative (an
   // --out with "./" or ".." segments), joined with "/" (Windows walks with
   // "\" but keys files with "/"). Computed once: a path.relative per file was
   // a tenth of a query's time on a 67k-file repo.
-  const down = relative(resolve(root), dir);
+  const down = relative(root, dir);
   if (down === ".." || down.startsWith(`..${sep}`) || isAbsolute(down)) return undefined; // --out outside the repo
   const prefix = down.split(sep).join("/");
   return (f) => f.rel === prefix || f.rel.startsWith(`${prefix}/`);

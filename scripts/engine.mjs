@@ -3983,6 +3983,52 @@ var init_glob = __esm({
   }
 });
 
+// src/link-targets.ts
+import { existsSync as existsSync2, realpathSync as realpathSync2 } from "fs";
+import { basename, dirname as dirname2, join as join2 } from "path";
+function linkTargetExists(root, path, answers, outputs) {
+  let exists = answers?.get(path);
+  if (exists === void 0) {
+    const abs = join2(root, path);
+    exists = existsSync2(abs) || outputs !== void 0 && outputs.has(realPath(abs));
+    answers?.set(path, exists);
+  }
+  return exists;
+}
+function realPath(abs) {
+  try {
+    return realpathSync2(abs);
+  } catch {
+    const parent = dirname2(abs);
+    return parent === abs ? abs : join2(realPath(parent), basename(abs));
+  }
+}
+function indexOutputs(out2, embeddings) {
+  const names = ["graph.json", "symbols.json", "cache.json", "freshness.json", ...embeddings ? ["embeddings.bin"] : []];
+  return new Set(names.map((name2) => join2(realPath(out2), name2)));
+}
+function linkTargetsHold(root, answers) {
+  for (const [path, exists] of answers ?? []) if (existsSync2(join2(root, path)) !== exists) return false;
+  return true;
+}
+function renderLinkTargets(answers) {
+  if (!answers) return void 0;
+  const paths = [...answers.keys()].sort(byStr);
+  return { present: paths.filter((p) => answers.get(p)), absent: paths.filter((p) => !answers.get(p)) };
+}
+function parseLinkTargets(value) {
+  const { present, absent } = value ?? {};
+  const isPaths = (v) => Array.isArray(v) && v.every((p) => typeof p === "string" && p !== "" && !p.startsWith("/") && !p.split("/").includes(".."));
+  if (!isPaths(present) || !isPaths(absent)) return void 0;
+  return new Map([...present.map((p) => [p, true]), ...absent.map((p) => [p, false])]);
+}
+var init_link_targets = __esm({
+  "src/link-targets.ts"() {
+    "use strict";
+    init_sort();
+  }
+});
+
 // src/extract/markdown.ts
 function stripCode(content) {
   const lines = content.split(/\r?\n/);
@@ -8359,9 +8405,9 @@ ${JSON.stringify(symbolNames, null, 2)}`);
 });
 
 // src/ast/loader.ts
-import { readFileSync as readFileSync4, existsSync as existsSync2, statSync as statSync2 } from "fs";
+import { readFileSync as readFileSync4, existsSync as existsSync3, statSync as statSync2 } from "fs";
 import { homedir } from "os";
-import { dirname as dirname2, join as join2 } from "path";
+import { dirname as dirname3, join as join3 } from "path";
 import { fileURLToPath } from "url";
 function grammarKeyForExt(ext) {
   return EXT_GRAMMAR[ext];
@@ -8372,53 +8418,53 @@ function grammarKeyFor(ext, content) {
 }
 function sharedGrammarsCacheDir() {
   const xdg = process.env.XDG_CACHE_HOME;
-  const base = xdg && xdg.trim() ? xdg.trim() : join2(homedir(), ".cache");
-  return join2(base, "codeindex", "grammars", ENGINE_VERSION);
+  const base = xdg && xdg.trim() ? xdg.trim() : join3(homedir(), ".cache");
+  return join3(base, "codeindex", "grammars", ENGINE_VERSION);
 }
 function resolveGrammarsTier(opts = {}) {
   const cacheDir = sharedGrammarsCacheDir();
   const env = process.env.CODEINDEX_GRAMMARS_DIR;
-  const envDir = env && env.trim() && existsSync2(env) ? env : void 0;
-  const cached = existsSync2(cacheDir) ? cacheDir : void 0;
+  const envDir = env && env.trim() && existsSync3(env) ? env : void 0;
+  const cached = existsSync3(cacheDir) ? cacheDir : void 0;
   const withDirs = (tier, dir, fallbacks) => {
-    const sibling = join2(dir, "..", EXTENDED_DIR);
+    const sibling = join3(dir, "..", EXTENDED_DIR);
     const dirs = [];
-    for (const d of [dir, existsSync2(sibling) ? sibling : void 0, ...fallbacks]) {
+    for (const d of [dir, existsSync3(sibling) ? sibling : void 0, ...fallbacks]) {
       if (d !== void 0 && !dirs.includes(d)) dirs.push(d);
     }
     return { tier, dir, cacheDir, dirs };
   };
   const legacy = process.env.CODEINDEX_GRAMMAR_DIR ?? process.env.ULTRAINDEX_GRAMMAR_DIR;
-  if (legacy && legacy.trim() && existsSync2(legacy)) return withDirs("env", legacy, []);
-  const here = opts.moduleDir ?? dirname2(fileURLToPath(import.meta.url));
+  if (legacy && legacy.trim() && existsSync3(legacy)) return withDirs("env", legacy, []);
+  const here = opts.moduleDir ?? dirname3(fileURLToPath(import.meta.url));
   const adjacent = [
-    join2(here, "grammars"),
+    join3(here, "grammars"),
     // bundle: <...>/scripts/grammars
-    join2(here, "..", "..", "scripts", "grammars"),
+    join3(here, "..", "..", "scripts", "grammars"),
     // dev: src/ast → <repo>/scripts/grammars
-    join2(here, "..", "scripts", "grammars")
+    join3(here, "..", "scripts", "grammars")
   ];
-  for (const c2 of adjacent) if (existsSync2(c2)) return withDirs("adjacent", c2, [envDir, cached]);
+  for (const c2 of adjacent) if (existsSync3(c2)) return withDirs("adjacent", c2, [envDir, cached]);
   if (envDir) return withDirs("env", envDir, [cached]);
   if (cached) return withDirs("cache", cached, []);
   return { tier: "none", cacheDir, dirs: [] };
 }
 function resolvableGrammarKeys() {
   const { dirs } = resolveGrammarsTier();
-  const present = (name2) => dirs.some((d) => existsSync2(join2(d, name2)));
+  const present = (name2) => dirs.some((d) => existsSync3(join3(d, name2)));
   if (!present("web-tree-sitter.wasm")) return /* @__PURE__ */ new Set();
   return new Set(allGrammarKeys().filter((key) => present(`${key}.wasm`)));
 }
 function grammarPath(key, dirs = resolveGrammarsTier().dirs) {
   for (const dir of dirs) {
-    const path = join2(dir, `${key}.wasm`);
-    if (existsSync2(path)) return path;
+    const path = join3(dir, `${key}.wasm`);
+    if (existsSync3(path)) return path;
   }
   return void 0;
 }
 function grammarLandscape(keys = allGrammarKeys()) {
   const { dirs } = resolveGrammarsTier();
-  if (!dirs.some((dir) => existsSync2(join2(dir, "web-tree-sitter.wasm")))) return "";
+  if (!dirs.some((dir) => existsSync3(join3(dir, "web-tree-sitter.wasm")))) return "";
   const parts2 = [];
   for (const key of [RUNTIME_GRAMMAR_KEY, ...[...keys].sort()]) {
     const path = grammarPath(key, dirs);
@@ -8459,8 +8505,8 @@ async function ensureGrammars(keys) {
   if (!dirs.length) return;
   const firstIn = (name2) => {
     for (const d of dirs) {
-      const p = join2(d, name2);
-      if (existsSync2(p)) return p;
+      const p = join3(d, name2);
+      if (existsSync3(p)) return p;
     }
     return void 0;
   };
@@ -11735,7 +11781,7 @@ var init_config = __esm({
 });
 
 // src/scan.ts
-import { basename, isAbsolute, posix, relative as relative2, resolve as resolve3, sep as sep2 } from "path";
+import { basename as basename2, isAbsolute, posix, relative as relative2, resolve as resolve3, sep as sep2 } from "path";
 function countLines2(s) {
   if (!s) return 0;
   let n = 0;
@@ -11757,7 +11803,7 @@ function buildCodeRecord(rel2, ext, size, content, hash, lang, opts = {}) {
   };
   if (content) {
     const code = extractCode(rel2, ext, content, { maxCallsPerFile: opts.maxCallsPerFile });
-    record2.title = basename(rel2);
+    record2.title = basename2(rel2);
     record2.summary = code.summary;
     record2.symbols = code.symbols;
     record2.refs = code.refs;
@@ -11775,7 +11821,7 @@ function buildCodeRecord(rel2, ext, size, content, hash, lang, opts = {}) {
     record2.terms = code.terms;
     record2.literals = code.literals;
   } else {
-    record2.title = basename(rel2);
+    record2.title = basename2(rel2);
   }
   return record2;
 }
@@ -11850,11 +11896,17 @@ function* keptFiles(root, opts) {
 }
 function selfIndexGuard(root, out2) {
   if (!out2) return void 0;
-  const dir = resolve3(out2);
-  const up = relative2(dir, resolve3(root));
+  const [at, dir] = [resolve3(root), resolve3(out2)];
+  const spelled = guardWithin(at, dir);
+  const [realAt, realDir] = [realPath(at), realPath(dir)];
+  const real = realAt === at && realDir === dir ? void 0 : guardWithin(realAt, realDir);
+  return spelled && real ? (f) => spelled(f) || real(f) : spelled ?? real;
+}
+function guardWithin(root, dir) {
+  const up = relative2(dir, root);
   if (up === "") return (f) => !f.rel.includes("/") && isIndexArtifact(f.rel);
   if (up !== ".." && !up.startsWith(`..${sep2}`) && !isAbsolute(up)) return void 0;
-  const down = relative2(resolve3(root), dir);
+  const down = relative2(root, dir);
   if (down === ".." || down.startsWith(`..${sep2}`) || isAbsolute(down)) return void 0;
   const prefix = down.split(sep2).join("/");
   return (f) => f.rel === prefix || f.rel.startsWith(`${prefix}/`);
@@ -11943,17 +11995,17 @@ function scanRepo(root, opts = {}) {
     if (kind !== "code") {
       if (content && kind === "doc" && (MARKDOWN_EXT.has(f.ext) || f.ext === ".rst")) {
         const md = f.ext === ".rst" ? extractRst(f.rel, content) : extractMarkdown(content);
-        record2.title = md.title ?? basename(f.rel);
+        record2.title = md.title ?? basename2(f.rel);
         record2.summary = md.summary;
         record2.headings = md.headings;
         record2.refs = md.refs;
       } else if (content && kind === "doc") {
-        record2.title = basename(f.rel);
+        record2.title = basename2(f.rel);
       } else if (content && kind === "config") {
-        record2.title = basename(f.rel);
+        record2.title = basename2(f.rel);
         record2.literals = extractConfigLiterals(content);
       } else {
-        record2.title = basename(f.rel);
+        record2.title = basename2(f.rel);
       }
     }
     if (kind === "doc" && content) docText.set(f.rel, content);
@@ -11990,6 +12042,7 @@ var init_scan = __esm({
     init_registry();
     init_glob();
     init_sort();
+    init_link_targets();
     init_markdown();
     init_rst();
     init_code();
@@ -12197,16 +12250,16 @@ var init_cache = __esm({
 });
 
 // src/pool.ts
-import { existsSync as existsSync3, statSync as statSync3 } from "fs";
+import { existsSync as existsSync4, statSync as statSync3 } from "fs";
 import * as os from "os";
-import { basename as basename2, dirname as dirname3, join as join4 } from "path";
+import { basename as basename3, dirname as dirname4, join as join5 } from "path";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "url";
 import { Worker } from "worker_threads";
 function resolveEngineUrl(here = fileURLToPath2(import.meta.url)) {
   try {
-    if (basename2(here) === "engine.mjs") return pathToFileURL(here).href;
-    const adjacent = join4(dirname3(here), "engine.mjs");
-    if (existsSync3(adjacent)) return pathToFileURL(adjacent).href;
+    if (basename3(here) === "engine.mjs") return pathToFileURL(here).href;
+    const adjacent = join5(dirname4(here), "engine.mjs");
+    if (existsSync4(adjacent)) return pathToFileURL(adjacent).href;
     return void 0;
   } catch {
     return void 0;
@@ -12389,48 +12442,6 @@ var init_pool = __esm({
     DEFAULT_MIN_PARALLEL_JOBS = 200;
     BATCHES_PER_WORKER = 4;
     MIN_BATCH_JOBS = 4;
-  }
-});
-
-// src/link-targets.ts
-import { existsSync as existsSync4 } from "fs";
-import { isAbsolute as isAbsolute3, join as join5, relative as relative4, sep as sep4 } from "path";
-function linkTargetExists(root, path, answers, outputs) {
-  let exists = answers?.get(path);
-  if (exists === void 0) {
-    exists = outputs?.has(path) || existsSync4(join5(root, path));
-    answers?.set(path, exists);
-  }
-  return exists;
-}
-function indexOutputs(root, out2) {
-  const down = relative4(root, out2);
-  const paths = /* @__PURE__ */ new Set();
-  if (down === ".." || down.startsWith(`..${sep4}`) || isAbsolute3(down)) return paths;
-  const segments = down === "" ? [] : down.split(sep4);
-  for (let i2 = 1; i2 <= segments.length; i2++) paths.add(segments.slice(0, i2).join("/"));
-  for (const name2 of ["graph.json", "symbols.json", "cache.json", "freshness.json"]) paths.add([...segments, name2].join("/"));
-  return paths;
-}
-function linkTargetsHold(root, answers) {
-  for (const [path, exists] of answers ?? []) if (existsSync4(join5(root, path)) !== exists) return false;
-  return true;
-}
-function renderLinkTargets(answers) {
-  if (!answers) return void 0;
-  const paths = [...answers.keys()].sort(byStr);
-  return { present: paths.filter((p) => answers.get(p)), absent: paths.filter((p) => !answers.get(p)) };
-}
-function parseLinkTargets(value) {
-  const { present, absent } = value ?? {};
-  const isPaths = (v) => Array.isArray(v) && v.every((p) => typeof p === "string" && p !== "" && !p.startsWith("/") && !p.split("/").includes(".."));
-  if (!isPaths(present) || !isPaths(absent)) return void 0;
-  return new Map([...present.map((p) => [p, true]), ...absent.map((p) => [p, false])]);
-}
-var init_link_targets = __esm({
-  "src/link-targets.ts"() {
-    "use strict";
-    init_sort();
   }
 });
 
@@ -15734,7 +15745,7 @@ var init_centrality = __esm({
 });
 
 // src/complexity.ts
-import { isAbsolute as isAbsolute4, join as join12, posix as posix4, relative as relative5, resolve as resolve6 } from "path";
+import { isAbsolute as isAbsolute3, join as join12, posix as posix4, relative as relative4, resolve as resolve6 } from "path";
 function branchRe(family) {
   let re = branchRes.get(family);
   if (!re) {
@@ -16058,9 +16069,9 @@ function importPagerankFor(scan2) {
     const known = new Set(ids);
     const edges = [];
     for (const pair of importPairsFor(scan2)) {
-      let sep10 = pair.indexOf("|");
-      while (sep10 !== -1 && !(known.has(pair.slice(0, sep10)) && known.has(pair.slice(sep10 + 1)))) sep10 = pair.indexOf("|", sep10 + 1);
-      if (sep10 !== -1) edges.push({ from: pair.slice(0, sep10), to: pair.slice(sep10 + 1), kind: "import", weight: 1 });
+      let sep9 = pair.indexOf("|");
+      while (sep9 !== -1 && !(known.has(pair.slice(0, sep9)) && known.has(pair.slice(sep9 + 1)))) sep9 = pair.indexOf("|", sep9 + 1);
+      if (sep9 !== -1) edges.push({ from: pair.slice(0, sep9), to: pair.slice(sep9 + 1), kind: "import", weight: 1 });
     }
     c2.importPagerank = pagerankOf(ids, edges);
   }
@@ -17761,8 +17772,8 @@ var init_edit_spans = __esm({
 });
 
 // src/edit.ts
-import { chmodSync, mkdtempSync as mkdtempSync2, readFileSync as readFileSync9, realpathSync as realpathSync3, renameSync as renameSync2, rmSync as rmSync2, statSync as statSync6, writeFileSync as writeFileSync2 } from "fs";
-import { basename as basename4, dirname as dirname5, extname as extname3, isAbsolute as isAbsolute5, join as join15, posix as posix5, relative as relative6 } from "path";
+import { chmodSync, mkdtempSync as mkdtempSync2, readFileSync as readFileSync9, realpathSync as realpathSync4, renameSync as renameSync2, rmSync as rmSync2, statSync as statSync6, writeFileSync as writeFileSync2 } from "fs";
+import { basename as basename5, dirname as dirname6, extname as extname3, isAbsolute as isAbsolute4, join as join15, posix as posix5, relative as relative5 } from "path";
 function resolveUniqueSymbol(scan2, namePath, file, line2) {
   let matches = findSymbol(scan2, namePath, { maxResults: Infinity });
   const rel2 = file === void 0 ? void 0 : repoRelative(scan2.root, file);
@@ -17800,7 +17811,7 @@ function listed(matches) {
   return matches.length > MAX_LISTED ? `${shown}, \u2026 ${matches.length - MAX_LISTED} more` : shown;
 }
 function repoRelative(root, file) {
-  const rel2 = isAbsolute5(file) ? relative6(root, file) : file;
+  const rel2 = isAbsolute4(file) ? relative5(root, file) : file;
   return posix5.normalize(rel2.replace(/\\/g, "/"));
 }
 function readDocument(abs) {
@@ -17857,20 +17868,20 @@ function fileStamp(abs) {
   return sha1(readFileSync9(abs));
 }
 function atomicWrite(abs, content, cleanup = rmSync2, root) {
-  const target = realpathSync3(abs);
-  if (root !== void 0 && !isInside(realpathSync3(root), target)) {
+  const target = realpathSync4(abs);
+  if (root !== void 0 && !isInside(realpathSync4(root), target)) {
     throw new Error(`edit refused, nothing written: ${abs} now resolves to ${target}, outside the repository`);
   }
   const mode = statSync6(target).mode;
   let tempDir;
   try {
-    tempDir = mkdtempSync2(join15(dirname5(target), ".codeindex-edit-"));
+    tempDir = mkdtempSync2(join15(dirname6(target), ".codeindex-edit-"));
   } catch {
     writeFileSync2(target, content);
     chmodSync(target, mode);
     return;
   }
-  const tempFile = join15(tempDir, basename4(target));
+  const tempFile = join15(tempDir, basename5(target));
   try {
     writeFileSync2(tempFile, content);
     chmodSync(tempFile, mode);
@@ -18051,8 +18062,8 @@ var init_edit = __esm({
 });
 
 // src/memory.ts
-import { lstatSync as lstatSync3, mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync10, realpathSync as realpathSync4, renameSync as renameSync3, rmSync as rmSync3, statSync as statSync7, writeFileSync as writeFileSync3 } from "fs";
-import { basename as basename5, dirname as dirname6, join as join16 } from "path";
+import { lstatSync as lstatSync3, mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync10, realpathSync as realpathSync5, renameSync as renameSync3, rmSync as rmSync3, statSync as statSync7, writeFileSync as writeFileSync3 } from "fs";
+import { basename as basename6, dirname as dirname7, join as join16 } from "path";
 function sanitize(name2) {
   const clean = name2.replace(/^mem:/, "").replace(/\.md$/, "");
   if (!clean) throw new Error("memory name is empty");
@@ -18066,7 +18077,7 @@ function sanitize(name2) {
   return clean;
 }
 function checkedPath(repo, segments) {
-  let path = realpathSync4(repo);
+  let path = realpathSync5(repo);
   for (const segment of [...MEMORY_DIR, ...segments]) {
     path = join16(path, segment);
     try {
@@ -18084,9 +18095,9 @@ function memoryPath(repo, name2) {
 }
 function writeMemory(repo, name2, content) {
   const path = memoryPath(repo, name2);
-  mkdirSync2(dirname6(path), { recursive: true });
+  mkdirSync2(dirname7(path), { recursive: true });
   memoryPath(repo, name2);
-  const temp = join16(dirname6(path), `.${basename5(path)}.${process.pid}.tmp`);
+  const temp = join16(dirname7(path), `.${basename6(path)}.${process.pid}.tmp`);
   try {
     writeFileSync3(temp, content.endsWith("\n") ? content : content + "\n", { flag: "wx" });
     renameSync3(temp, path);
@@ -19389,7 +19400,7 @@ var init_pipeline = __esm({
 // src/grep.ts
 import { Worker as Worker2, MessageChannel, receiveMessageOnPort } from "worker_threads";
 import { readFileSync as readFileSync11 } from "fs";
-import { isAbsolute as isAbsolute6 } from "path";
+import { isAbsolute as isAbsolute5 } from "path";
 function foreignSyntax(p) {
   let inClass = false;
   for (let i2 = 0; i2 < p.length; i2++) {
@@ -19520,7 +19531,7 @@ function keepFilter(root, opts) {
 function scopeFilter(root, scope) {
   if (!scope) return null;
   const s = normalizeScope(root, scope);
-  if (s === ".." || s.startsWith("../") || isAbsolute6(s)) throw new Error(`--scope is outside the repository: ${scope}`);
+  if (s === ".." || s.startsWith("../") || isAbsolute5(s)) throw new Error(`--scope is outside the repository: ${scope}`);
   if (s === "") return null;
   return compileGlobs([s, `${s}/**`]);
 }
@@ -21526,10 +21537,10 @@ var init_spawn = __esm({
 });
 
 // src/lsp/pool.ts
-import { realpathSync as realpathSync5 } from "fs";
+import { realpathSync as realpathSync6 } from "fs";
 function realRootOf(root) {
   try {
-    const real = realpathSync5(root);
+    const real = realpathSync6(root);
     return real === root ? [] : [real];
   } catch {
     return [];
@@ -22687,7 +22698,7 @@ var init_viz = __esm({
 });
 
 // src/delta.ts
-import { isAbsolute as isAbsolute7, posix as posix7, relative as relative7, resolve as resolve9, sep as sep6 } from "path";
+import { isAbsolute as isAbsolute6, posix as posix7, relative as relative6, resolve as resolve9, sep as sep5 } from "path";
 function symbolsInHunks(defs, hunks) {
   const out2 = [];
   const seen = /* @__PURE__ */ new Set();
@@ -22980,8 +22991,8 @@ function computeDelta(graph, symbols, diff, depth = DEFAULT_DELTA_DEPTH) {
   };
 }
 function reviewFilter(repo, indexDir) {
-  const idx = relative7(resolve9(repo), resolve9(repo, indexDir ?? ".codeindex")).split(sep6).join("/");
-  const inIndex = idx && !idx.startsWith("..") && !isAbsolute7(idx) ? (p) => p === idx || p.startsWith(`${idx}/`) : () => false;
+  const idx = relative6(resolve9(repo), resolve9(repo, indexDir ?? ".codeindex")).split(sep5).join("/");
+  const inIndex = idx && !idx.startsWith("..") && !isAbsolute6(idx) ? (p) => p === idx || p.startsWith(`${idx}/`) : () => false;
   const installedSkill = installedSkillFilter(repo);
   return (path, tracked) => {
     if (inIndex(path)) return false;
@@ -23235,9 +23246,9 @@ var init_resolution = __esm({
 });
 
 // src/patharg.ts
-import { isAbsolute as isAbsolute8, posix as posix8, relative as relative8 } from "path";
+import { isAbsolute as isAbsolute7, posix as posix8, relative as relative7 } from "path";
 function fileArgReadings(repo, arg) {
-  const rel2 = posix8.normalize((isAbsolute8(arg) ? relative8(repo, arg) : arg).replace(/\\/g, "/")).replace(/\/+$/, "");
+  const rel2 = posix8.normalize((isAbsolute7(arg) ? relative7(repo, arg) : arg).replace(/\\/g, "/")).replace(/\/+$/, "");
   return rel2 !== arg && rel2 !== "" && rel2 !== "." && rel2 !== ".." && !rel2.startsWith("../") ? [arg, rel2] : [arg];
 }
 function resolveFileArg(repo, arg, known) {
@@ -23348,7 +23359,7 @@ var init_concise = __esm({
 
 // src/embed/persist.ts
 import { mkdirSync as mkdirSync3, readFileSync as readFileSync18, renameSync as renameSync4, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "fs";
-import { dirname as dirname7 } from "path";
+import { dirname as dirname8 } from "path";
 function readEmbeddingsFile(path) {
   try {
     return deserializeEmbeddings(readFileSync18(path));
@@ -23359,7 +23370,7 @@ function readEmbeddingsFile(path) {
 function writeEmbeddingsFileAtomic(path, bytes) {
   const tmp = `${path}.${process.pid}.tmp`;
   try {
-    mkdirSync3(dirname7(path), { recursive: true });
+    mkdirSync3(dirname8(path), { recursive: true });
     writeFileSync4(tmp, bytes);
     renameSync4(tmp, path);
     return true;
@@ -23376,8 +23387,8 @@ var init_persist = __esm({
 });
 
 // src/mcp/session.ts
-import { realpathSync as realpathSync6, statSync as statSync9 } from "fs";
-import { isAbsolute as isAbsolute9, join as join26, relative as relative9, sep as sep7 } from "path";
+import { realpathSync as realpathSync7, statSync as statSync9 } from "fs";
+import { isAbsolute as isAbsolute8, join as join26, relative as relative8, sep as sep6 } from "path";
 function scanFingerprint(scan2) {
   return sha1(scan2.files.map((f) => `${f.rel}:${f.hash}`).join("\n"));
 }
@@ -23440,15 +23451,15 @@ function poison(cacheMap, key, entry2) {
 }
 function realpathOr(path) {
   try {
-    return realpathSync6(path);
+    return realpathSync7(path);
   } catch {
     return path;
   }
 }
 function relInside(root, abs) {
-  const rel2 = relative9(root, abs);
-  if (!rel2 || rel2 === ".." || rel2.startsWith(".." + sep7) || isAbsolute9(rel2)) return void 0;
-  return rel2.split(sep7).join("/");
+  const rel2 = relative8(root, abs);
+  if (!rel2 || rel2 === ".." || rel2.startsWith(".." + sep6) || isAbsolute8(rel2)) return void 0;
+  return rel2.split(sep6).join("/");
 }
 function sessionInvalidate(repo, rel2) {
   const prefix = repo + "\0";
@@ -24936,8 +24947,8 @@ __export(mcp_exports, {
   validateArgs: () => validateArgs,
   warmGrammarsForWalk: () => warmGrammarsForWalk
 });
-import { readFileSync as readFileSync20, realpathSync as realpathSync7, statSync as statSync12 } from "fs";
-import { basename as basename6, isAbsolute as isAbsolute10, join as join29, relative as relative10, resolve as resolve10, sep as sep8 } from "path";
+import { readFileSync as readFileSync20, realpathSync as realpathSync8, statSync as statSync12 } from "fs";
+import { basename as basename7, isAbsolute as isAbsolute9, join as join29, relative as relative9, resolve as resolve10, sep as sep7 } from "path";
 function isRpcRequest(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const req = value;
@@ -24974,20 +24985,20 @@ function withCoverage(answer, coverage) {
 function indexedFile(scan2, repo, file) {
   const byRel = fileByRelFor(scan2);
   if (byRel.has(file)) return file;
-  const rel2 = relative10(repo, resolve10(repo, file.replaceAll("\\", "/"))).split(sep8).join("/");
-  if (rel2 === ".." || rel2.startsWith("../") || isAbsolute10(rel2)) throw new Error(`\`file\` is outside the repository: ${file}`);
+  const rel2 = relative9(repo, resolve10(repo, file.replaceAll("\\", "/"))).split(sep7).join("/");
+  if (rel2 === ".." || rel2.startsWith("../") || isAbsolute9(rel2)) throw new Error(`\`file\` is outside the repository: ${file}`);
   if (byRel.has(rel2)) return rel2;
   const unseen = notIndexedFile(scan2, repo, file);
   if (unseen) throw new Error(unseen);
-  const name2 = basename6(rel2);
-  const near = scan2.files.filter((f) => basename6(f.rel) === name2).map((f) => f.rel).sort(byStr).slice(0, 5);
+  const name2 = basename7(rel2);
+  const near = scan2.files.filter((f) => basename7(f.rel) === name2).map((f) => f.rel).sort(byStr).slice(0, 5);
   throw new Error(
     `file not in the index: ${file}` + (near.length ? ` \u2014 did you mean ${near.join(", ")}?` : " (paths are repo-relative, as symbols_overview and find_symbol report them)")
   );
 }
 function sameDirectory(a, b) {
   try {
-    return realpathSync7(a) === realpathSync7(b);
+    return realpathSync8(a) === realpathSync8(b);
   } catch {
     return false;
   }
@@ -25455,12 +25466,12 @@ async function callTool(name2, args2, repo, progress, walkRepo = async (r) => ({
       const unreadable = new Error(`cannot read rules config ${configPath}`);
       let abs;
       try {
-        abs = realpathSync7(isAbsolute10(configPath) ? configPath : join29(repo, configPath));
+        abs = realpathSync8(isAbsolute9(configPath) ? configPath : join29(repo, configPath));
       } catch {
         throw unreadable;
       }
-      const root = realpathSync7(repo);
-      if (!abs.startsWith(root.endsWith(sep8) ? root : root + sep8)) {
+      const root = realpathSync8(repo);
+      if (!abs.startsWith(root.endsWith(sep7) ? root : root + sep7)) {
         throw new Error(`rules config must be a file inside the repository: ${configPath}`);
       }
       let text;
@@ -25768,7 +25779,7 @@ __export(rewrite_exports, {
   tokenize: () => tokenize2
 });
 import { existsSync as existsSync12, readFileSync as readFileSync21 } from "fs";
-import { dirname as dirname8, join as join30, relative as relative11, resolve as resolve11, sep as sep9 } from "path";
+import { dirname as dirname9, join as join30, relative as relative10, resolve as resolve11, sep as sep8 } from "path";
 function lex(line2) {
   const out2 = [];
   let cur = "";
@@ -26336,7 +26347,7 @@ function gitGrepUniverseIsWalks(cwd, scope) {
   return untracked.ok && trackedIgnored.ok && untracked.stdout === "" && trackedIgnored.stdout === "";
 }
 function submodulesAround(cwd) {
-  for (let dir = resolve11(cwd); ; dir = dirname8(dir)) {
+  for (let dir = resolve11(cwd); ; dir = dirname9(dir)) {
     const modules = join30(dir, ".gitmodules");
     if (existsSync12(modules)) {
       let text;
@@ -26347,7 +26358,7 @@ function submodulesAround(cwd) {
       }
       return [...text.matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)].map((m) => resolve11(dir, m[1]));
     }
-    if (existsSync12(join30(dir, ".git")) || dirname8(dir) === dir) return [];
+    if (existsSync12(join30(dir, ".git")) || dirname9(dir) === dir) return [];
   }
 }
 function rewriteCommand(cmd, bin = "codeindex", cwd) {
@@ -26459,8 +26470,8 @@ var init_rewrite = __esm({
       word: "A-Za-z0-9_"
     };
     within = (path, dir) => {
-      const r = relative11(dir, path);
-      return r === "" || r !== ".." && !r.startsWith(`..${sep9}`) && !r.startsWith("/");
+      const r = relative10(dir, path);
+      return r === "" || r !== ".." && !r.startsWith(`..${sep8}`) && !r.startsWith("/");
     };
   }
 });
@@ -26477,8 +26488,8 @@ init_registry();
 init_scan();
 init_walk();
 init_sort();
-import { lstatSync as lstatSync2, realpathSync as realpathSync2 } from "fs";
-import { extname as extname2, isAbsolute as isAbsolute2, join as join3, relative as relative3, sep as sep3 } from "path";
+import { lstatSync as lstatSync2, realpathSync as realpathSync3 } from "fs";
+import { extname as extname2, isAbsolute as isAbsolute2, join as join4, relative as relative3, sep as sep3 } from "path";
 var DEFAULT_MAX_BYTES = 1024 * 1024;
 function scanSkips(root, opts = {}) {
   const skips = [];
@@ -26503,7 +26514,7 @@ function whyPath(root, path, opts = {}) {
   }
   let st;
   try {
-    st = lstatSync2(join3(root, rel2));
+    st = lstatSync2(join4(root, rel2));
   } catch {
     return { path: shown, indexed: false, reason: "not-found", detail: {} };
   }
@@ -26543,8 +26554,8 @@ function skipDetail(root, opts, rel2, skip) {
     case "directory-symlink":
     case "symlink-outside-root":
       try {
-        const target = realpathSync2(join3(root, skip.rel));
-        const inside = relative3(realpathSync2(root), target);
+        const target = realpathSync3(join4(root, skip.rel));
+        const inside = relative3(realpathSync3(root), target);
         return { target: inside.startsWith("..") || isAbsolute2(inside) ? target : inside.split(sep3).join("/") };
       } catch {
         return {};
@@ -26563,7 +26574,7 @@ init_ignore();
 init_classify();
 
 // src/categorize.ts
-import { basename as basename3 } from "path";
+import { basename as basename4 } from "path";
 var CODE_EXTS = /* @__PURE__ */ new Set([
   ".ts",
   ".tsx",
@@ -26674,7 +26685,7 @@ var CONFIG_BASES = /* @__PURE__ */ new Set([
 ]);
 function categorize(rel2, ext) {
   const lower = rel2.toLowerCase();
-  const base = basename3(lower);
+  const base = basename4(lower);
   const segments = lower.split("/");
   const inDir = (names) => names.some((n) => segments.includes(n));
   if (inDir(I18N_DIRS) && I18N_EXTS.has(ext)) return "i18n";
@@ -26781,7 +26792,7 @@ init_types();
 init_util();
 import { createHash as createHash2 } from "crypto";
 import { existsSync as existsSync6, mkdirSync, mkdtempSync, readFileSync as readFileSync8, renameSync, rmSync, writeFileSync } from "fs";
-import { dirname as dirname4, join as join9, resolve as resolve5, sep as sep5 } from "path";
+import { dirname as dirname5, join as join9, resolve as resolve5, sep as sep4 } from "path";
 import { gunzipSync } from "zlib";
 var DEFAULT_GRAMMARS_URL = `https://github.com/maxgfr/codeindex/releases/download/v${ENGINE_VERSION}/grammars-${ENGINE_VERSION}.tar.gz`;
 var GRAMMARS_CHECKSUM_TIMEOUT_MS = 3e4;
@@ -26863,10 +26874,10 @@ function extractTarInto(rawTar, destDir) {
     const rel2 = safeRelPath(entry2.name);
     if (rel2 === null) throw new Error(`refusing unsafe tar entry: ${entry2.name}`);
     const dest = resolve5(destDir, rel2);
-    if (dest !== root && !dest.startsWith(root + sep5)) {
+    if (dest !== root && !dest.startsWith(root + sep4)) {
       throw new Error(`tar entry escapes destination: ${entry2.name}`);
     }
-    mkdirSync(dirname4(dest), { recursive: true });
+    mkdirSync(dirname5(dest), { recursive: true });
     writeFileSync(dest, entry2.data);
     written.push(rel2);
   }
@@ -26878,7 +26889,7 @@ function extractGrammarsTarball(bytes, destDir) {
   return extractTarInto(raw, destDir);
 }
 function installGrammarCacheAtomically(tempDir, cacheDir, markerPath, expectedSha256, rename = renameSync, cleanup = rmSync) {
-  const parent = dirname4(cacheDir);
+  const parent = dirname5(cacheDir);
   const swapDir = mkdtempSync(join9(parent, ".grammars-swap-"));
   const previousCache = join9(swapDir, "previous-cache");
   const previousMarker = join9(swapDir, "previous-marker");
@@ -26954,7 +26965,7 @@ async function pullGrammars(cacheDir, opts = {}) {
     }
   }
   const runtime = join9(cacheDir, "web-tree-sitter.wasm");
-  const markerPath = join9(dirname4(cacheDir), `${ENGINE_VERSION}.sha256`);
+  const markerPath = join9(dirname5(cacheDir), `${ENGINE_VERSION}.sha256`);
   if (existsSync6(runtime) && expected && existsSync6(markerPath)) {
     let marker = "";
     try {
@@ -26982,8 +26993,8 @@ async function pullGrammars(cacheDir, opts = {}) {
   }
   let tmp;
   try {
-    mkdirSync(dirname4(cacheDir), { recursive: true });
-    tmp = mkdtempSync(join9(dirname4(cacheDir), ".grammars-tmp-"));
+    mkdirSync(dirname5(cacheDir), { recursive: true });
+    tmp = mkdtempSync(join9(dirname5(cacheDir), ".grammars-tmp-"));
     extractGrammarsTarball(bytes, tmp);
     if (!existsSync6(join9(tmp, "web-tree-sitter.wasm"))) {
       throw new Error("archive is missing web-tree-sitter.wasm");
@@ -27596,7 +27607,7 @@ init_types();
 init_types();
 init_loader();
 import { existsSync as existsSync13, lstatSync as lstatSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync22, renameSync as renameSync5, rmSync as rmSync6, statSync as statSync13, writeFileSync as writeFileSync6 } from "fs";
-import { isAbsolute as isAbsolute11, join as join31, resolve as resolve12 } from "path";
+import { isAbsolute as isAbsolute10, join as join31, resolve as resolve12 } from "path";
 init_pipeline();
 init_hash();
 init_graph_json();
@@ -28309,7 +28320,7 @@ function warnPathFlags(flags2) {
   }
   if (flags2.scope === void 0) return;
   const scope = normalizeScope(flags2.repo, flags2.scope);
-  if (scope === ".." || scope.startsWith("../") || isAbsolute11(scope)) {
+  if (scope === ".." || scope.startsWith("../") || isAbsolute10(scope)) {
     process.stderr.write(`codeindex: warning: --scope ${flags2.scope} is outside --repo ${flags2.repo} \u2014 nothing matches
 `);
   } else if (scope && !/[*?[]/.test(scope) && !existsSync13(join31(flags2.repo, scope))) {
@@ -28721,7 +28732,7 @@ ${HELP}`);
 `
       );
     } else {
-      scan2.outputs = indexOutputs(flags2.repo, outDir);
+      scan2.outputs = indexOutputs(outDir, model !== void 0);
       const { graph, symbols, notes } = buildArtifactsFromScan(scan2);
       for (const n of notes ?? []) process.stderr.write(`codeindex: note: ${n}
 `);

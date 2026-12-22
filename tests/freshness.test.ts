@@ -6,7 +6,7 @@
 // vouches for a stale artifact.
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,8 +34,8 @@ function freshRepo(): string {
   cpSync(FIXTURE, repo, { recursive: true });
   return repo;
 }
-function cli(args: string[]): { stdout: string; stderr: string } {
-  const res = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: ENV });
+function cli(args: string[], env: NodeJS.ProcessEnv = ENV): { stdout: string; stderr: string } {
+  const res = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env });
   if (res.status !== 0) throw new Error(`cli ${args.join(" ")} exited ${res.status}: ${res.stderr}`);
   return { stdout: res.stdout, stderr: res.stderr };
 }
@@ -321,6 +321,30 @@ describe("a file outside the index that a document links to", { timeout: 60_000 
     again();
     expect(status().stale).toEqual([]);
     expect(dangling(JSON.parse(readFileSync(join(repo, out, "graph.json"), "utf8")) as Graph)).toEqual(links.filter((l) => l.endsWith("embeddings.bin")));
+    expect(again()).toContain("(unchanged — artifacts reused)");
+  });
+
+  it("leaves the index fresh when it is the index itself, reached through another folder name", () => {
+    const repo = linkedRepo();
+    const alias = join(repo, "..", "alias");
+    symlinkSync(repo, alias, "dir");
+    symlinkSync(join(repo, "docs"), join(repo, "manual"), "dir");
+    writeFileSync(join(repo, "LINKS.md"), "# Links\n\n[g](docs/idx/graph.json)\n\n[g](manual/idx/symbols.json)\n\n[none](docs/idx/none.json)\n");
+    for (const [from, to] of [[repo, alias], [alias, repo]] as const) {
+      const again = (): string => cli(["index", "--repo", from, "--out", join(to, "docs", "idx")]).stderr;
+      rmSync(join(repo, "docs", "idx"), { recursive: true, force: true });
+      again();
+      expect(dangling(JSON.parse(readFileSync(join(repo, "docs", "idx", "graph.json"), "utf8")) as Graph)).toEqual(["docs/idx/none.json"]);
+      expect(again()).toContain("(unchanged — artifacts reused)");
+    }
+  });
+
+  it("leaves the index fresh when it is the embeddings.bin a run with a model writes", () => {
+    const repo = linkedRepo();
+    writeFileSync(join(repo, "LINKS.md"), "# Links\n\n[e](.codeindex/embeddings.bin)\n");
+    const again = (): string => cli(["index", "--repo", repo, "--out", idx(repo)], { ...ENV, CODEINDEX_EMBED_DIR: fileURLToPath(new URL("./fixtures/embed-model", import.meta.url)) }).stderr;
+    expect(again()).toContain("embeddings.bin");
+    expect(dangling(JSON.parse(readFileSync(idx(repo, "graph.json"), "utf8")) as Graph)).toEqual([]);
     expect(again()).toContain("(unchanged — artifacts reused)");
   });
 
