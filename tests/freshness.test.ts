@@ -6,14 +6,14 @@
 // vouches for a stale artifact.
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha1 } from "../src/hash.js";
 import { freshArtifacts, readFreshness } from "../src/freshness.js";
 import { getArtifacts } from "../src/mcp/session.js";
-import { parseLinkTargets, renderLinkTargets, type LinkTargets } from "../src/link-targets.js";
+import { parseLinkTargets, realPath, renderLinkTargets, type LinkTargets } from "../src/link-targets.js";
 import { buildResolveContext, resolveDocLink } from "../src/resolve.js";
 import { scanRepo } from "../src/scan.js";
 import type { Graph } from "../src/types.js";
@@ -337,6 +337,27 @@ describe("a file outside the index that a document links to", { timeout: 60_000 
       expect(dangling(JSON.parse(readFileSync(join(repo, "docs", "idx", "graph.json"), "utf8")) as Graph)).toEqual(["docs/idx/none.json"]);
       expect(again()).toContain("(unchanged — artifacts reused)");
     }
+  });
+
+  it("leaves the index fresh when it is a link to the index itself", () => {
+    const repo = linkedRepo();
+    symlinkSync(join(".codeindex", "graph.json"), join(repo, "graph.json"));
+    symlinkSync("nowhere", join(repo, "lost.json"));
+    symlinkSync("loop.json", join(repo, "loop.json"));
+    writeFileSync(join(repo, "LINKS.md"), "# Links\n\n[g](graph.json)\n\n[l](lost.json)\n\n[o](loop.json)\n");
+    index(repo);
+    expect(dangling(graphOf(repo))).toEqual(["loop.json", "lost.json"]);
+    read(repo, "status", "--check");
+    expect(index(repo)).toContain("(unchanged — artifacts reused)");
+  });
+
+  it("is reported missing however long its path is", () => {
+    const repo = linkedRepo();
+    const path = `${"a/".repeat(15_000)}x.png`;
+    writeFileSync(join(repo, "LINKS.md"), `# Links\n\n[missing](${path})\n`);
+    index(repo);
+    expect(dangling(graphOf(repo))).toEqual([path]);
+    expect(realPath(join(repo, path))).toBe(join(realpathSync(repo), path));
   });
 
   it("leaves the index fresh when it is the embeddings.bin a run with a model writes", () => {

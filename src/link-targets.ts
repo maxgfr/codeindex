@@ -5,9 +5,13 @@
 // (RepoScan.linkTargets), `index` persists them, and whoever wants to reuse
 // what was built from them asks the disk again: the artifacts stand only while
 // every answer does.
-import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { join, parse, sep } from "node:path";
 import { byStr } from "./sort.js";
+
+const SEPARATOR = sep === "\\" ? /[\\/]/ : "/";
+const MAX_PATH = 32_767; // the longest any system opens
+const MAX_LINKS = 40; // as many as Linux follows: more is a loop
 
 // Repo-relative path → whether something is there.
 export type LinkTargets = Map<string, boolean>;
@@ -34,13 +38,37 @@ export function linkTargetExists(root: string, path: string, answers: LinkTarget
 // The real path of what may not exist yet: a repo and its index can be spelled
 // through different links to one folder (`/tmp` and `/private/tmp`), a
 // document's link through a third.
+//
+// Read from the root down, links followed, as far as something is there: what
+// comes after is kept as it is. A document may link to a path of any length, so
+// neither the stack nor the disk is asked once per segment of it.
 export function realPath(abs: string): string {
   try {
     return realpathSync(abs);
   } catch {
-    const parent = dirname(abs);
-    return parent === abs ? abs : join(realPath(parent), basename(abs));
+    // Not there, or a link to what is not there yet.
   }
+  if (abs.length > MAX_PATH) return abs;
+  let at = parse(abs).root;
+  const segments = (path: string): string[] => path.split(SEPARATOR).reverse();
+  const todo = segments(abs.slice(at.length));
+  for (let links = 0; todo.length > 0; ) {
+    const next = join(at, todo.pop()!);
+    let link: string | undefined;
+    try {
+      if (lstatSync(next).isSymbolicLink()) link = readlinkSync(next);
+    } catch {
+      return join(next, todo.reverse().join(sep));
+    }
+    if (link === undefined) at = next;
+    else if (++links > MAX_LINKS) return abs;
+    else {
+      const { root } = parse(link);
+      if (root) at = root;
+      todo.push(...segments(link.slice(root.length)));
+    }
+  }
+  return at;
 }
 
 // The files an `index` into `out` is about to write, by their real paths. A
@@ -49,7 +77,7 @@ export function realPath(abs: string): string {
 // until a second run. Only what this run writes: embeddings.bin needs a model.
 export function indexOutputs(out: string, embeddings: boolean): ReadonlySet<string> {
   const names = ["graph.json", "symbols.json", "cache.json", "freshness.json", ...(embeddings ? ["embeddings.bin"] : [])];
-  return new Set(names.map((name) => join(realPath(out), name)));
+  return new Set(names.map((name) => realPath(join(out, name))));
 }
 
 export function linkTargetsHold(root: string, answers: ReadonlyMap<string, boolean> | undefined): boolean {

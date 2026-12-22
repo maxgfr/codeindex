@@ -270,6 +270,13 @@ export function realpathSync(path: string): string {
   return k;
 }
 
+// Never reached: nothing here is a symlink.
+export function readlinkSync(path: string): string {
+  const err = new Error(`EINVAL: invalid argument, readlink '${path}'`) as NodeJS.ErrnoException;
+  err.code = "EINVAL";
+  throw err;
+}
+
 export function readdirSync(path: string): string[];
 export function readdirSync(path: string, options: { withFileTypes: true }): Dirent[];
 export function readdirSync(path: string, options?: { withFileTypes?: boolean }): string[] | Dirent[] {
@@ -402,6 +409,7 @@ export default {
   statSync,
   lstatSync,
   realpathSync,
+  readlinkSync,
   readdirSync,
   readFileSync,
   writeFileSync,
