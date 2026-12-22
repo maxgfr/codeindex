@@ -1204,6 +1204,9 @@ export const SPECS: Record<string, LangSpec> = {
       "compilation_unit",
       "file_scoped_namespace_declaration",
       "enum_member_declaration_list",
+      // One construct the grammar does not know may leave the whole file under
+      // an ERROR, its members listed there.
+      "ERROR",
       // A positional record's parameters ARE its public properties.
       "parameter_list",
     ]),
