@@ -245,14 +245,26 @@ export function readReceiver(node: TSNode | null, onCallNode = false, typeCalls?
   return receiverOf(obj, typeCalls);
 }
 
-// Whether the capitalised receiver of a C# call is a value whatever its name
-// reads like: the property of `x.Services.AddApp()`, a construction, a cast. A
-// bare `Services` may be the enclosing object's property or a type.
-export function onCsharpValue(callee: TSNode | null, receiver: string | undefined): boolean {
-  if (!callee || receiver === undefined || !/^[A-Z]/.test(receiver)) return false;
+// What the capitalised receiver of a C# call is, where its name alone would read
+// as a type's: a construction, or the value a member (`x.Services.AddApp()`) or
+// a cast gives. undefined where it may be a type: a bare name, or one written
+// after its namespace (`System.IO.File`, `namespaces` holding their first
+// segments).
+export function csharpReceiverIs(callee: TSNode | null, receiver: string | undefined, namespaces: ReadonlySet<string>): "new" | "value" | undefined {
+  if (!callee || receiver === undefined || !/^[A-Z]/.test(receiver)) return undefined;
   let obj = callee.type === "member_binding_expression" ? conditionOf(callee) : callee.childForFieldName("expression");
   while (obj && obj.namedChildren.length === 1 && (TRANSPARENT.test(obj.type) || obj.type === "postfix_unary_expression")) obj = obj.namedChildren[0]!;
-  return obj !== null && !/^(?:identifier|generic_name|predefined_type)$/.test(obj.type);
+  if (!obj || /^(?:identifier|generic_name|predefined_type)$/.test(obj.type)) return undefined;
+  if (NEW_NODE.test(obj.type)) return "new";
+  // A path is short; the text of a call chain is not.
+  const path = obj.endIndex - obj.startIndex < 256 && /^(\w+::)?(\w+)(?:\s*\.\s*\w+)*\s*(?:<[^()]*>)?$/.exec(obj.text);
+  return path && (path[1] !== undefined || namespaces.has(path[2]!)) ? undefined : "value";
+}
+
+// The first segment of the namespace a C# `using` or `namespace` names.
+export function csharpNamespaceRoot(node: TSNode): string | undefined {
+  const name = node.type === "using_directive" ? node.namedChildren.at(-1) : node.childForFieldName("name");
+  return /^(?:global::)?(\w+)/.exec(name?.text ?? "")?.[1];
 }
 
 // What a C# `?.` binding is read from. Since tree-sitter-c-sharp 0.25 the

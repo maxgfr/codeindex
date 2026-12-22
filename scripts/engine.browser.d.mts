@@ -74,7 +74,7 @@ interface FileRecord {
         name: string;
         line: number;
         receiver?: string;
-        onValue?: true;
+        receiverIs?: "new" | "value";
     }[];
     importedNames?: string[];
     importAliases?: ImportAlias[];
@@ -592,7 +592,7 @@ interface AstResult {
         name: string;
         line: number;
         receiver?: string;
-        onValue?: true;
+        receiverIs?: "new" | "value";
     }[];
     importedNames: string[];
     importAliases: ImportAlias[];

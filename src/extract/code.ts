@@ -111,6 +111,8 @@ function introducedAt(line: string, index: number): boolean {
 // carries an introducer (C/C++) does this fall back to excluding just the
 // first occurrence: C/C++'s own definition regex requires column 0, so on a
 // line where it matches at all, the first occurrence IS that definition.
+// `ext` is the file's, for what only one language writes.
+//
 // Exported for direct testing (extraction-v8.test.ts): once a wasm sidecar/
 // grammar is loaded, extractCode never reaches this path for C/C++, so tests
 // exercise it directly rather than through extractCode.
@@ -118,6 +120,7 @@ export function collectCallsRegex(
   content: string,
   symbols: Pick<CodeSymbol, "name" | "line">[] = [],
   maxCalls: number = DEFAULT_MAX_CALLS,
+  ext = "",
 ): { name: string; line: number; receiver?: string }[] {
   const out = new Map<string, { name: string; line: number; receiver?: string }>();
   const ownDefLines = new Set(symbols.map((s) => `${s.name} ${s.line}`));
@@ -158,8 +161,10 @@ export function collectCallsRegex(
       if (introducedAt(line, m.index)) continue;
       const nameAt = m.index + m[0].lastIndexOf(name);
       // Python's `super().f()`: the receiver the AST tier records as "super".
-      const receiver =
+      let receiver =
         m[1] ?? (line.slice(0, nameAt).endsWith("super().") ? "super" : afterUnnamedReceiver(line, nameAt) ? UNNAMED_RECEIVER : undefined);
+      // C#'s `new Outer.Inner()` builds an Inner, as the AST tier records it.
+      if (ext === ".cs" && m[1] !== undefined && /\bnew\s+[\w.]+$/.test(line.slice(Math.max(0, nameAt - 200), nameAt))) receiver = undefined;
       const key = `${name} ${i + 1}`;
       if (ownDefLines.has(key) && !introducerCaught.has(key)) {
         if (!fallbackExcluded.has(key)) {
@@ -361,7 +366,7 @@ export function extractCode(rel: string, ext: string, content: string, opts: { m
     ? ast.calls
     : own
       ? capCallSites(own, opts.maxCallsPerFile ?? DEFAULT_MAX_CALLS)
-      : collectCallsRegex(code, symbols, opts.maxCallsPerFile);
+      : collectCallsRegex(code, symbols, opts.maxCallsPerFile, codeExt);
   // A template calls what its script imports (`{{ formatDate(d) }}`,
   // `on:click={() => save(item)}`): those sites are read by the regex
   // collector from the markup and merged in, under the same cap and order.

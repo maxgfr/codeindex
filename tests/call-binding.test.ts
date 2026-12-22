@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { scanRepo, type RepoScan } from "../src/scan.js";
 import { buildCallerIndex } from "../src/callers.js";
 import { resolveCallEdges } from "../src/calls.js";
@@ -1010,22 +1012,37 @@ describe("the partial declarations of one C# type", () => {
 // here. C# writes a property in the same capitals as a type, so a name that any
 // declaration gives a value stays a variable.
 describe("a call on a type the repo does not declare", () => {
-  const calls = (files: Record<string, string>): string[] => {
+  const withRepo = <T>(files: Record<string, string>, run: (dir: string) => T): T => {
     const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-external-"));
     try {
       for (const [rel, src] of Object.entries(files)) {
         mkdirSync(dirname(join(dir, rel)), { recursive: true });
         writeFileSync(join(dir, rel), src);
       }
+      return run(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const calls = (files: Record<string, string>): string[] =>
+    withRepo(files, (dir) => {
       const local = scanRepo(dir);
       const out: string[] = [];
       for (const e of buildCallerIndex(local, importPairsFor(local)).values())
         for (const c of e.callers) if (c.file.startsWith("test/")) out.push(`${c.line} ${e.def.file} ${e.def.parent ?? ""}.${e.def.name}`);
       return out.sort();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  };
+    });
+  // The same at the regex tier: `--no-ast`, or an engine vendored alone.
+  const regexCalls = (files: Record<string, string>): string[] =>
+    withRepo(files, (dir) => {
+      const cli = fileURLToPath(new URL("../scripts/cli.mjs", import.meta.url));
+      const index = JSON.parse(execFileSync(process.execPath, [cli, "callers", "--repo", dir, "--no-ast"], { encoding: "utf8" })) as Record<
+        string,
+        { def: { file: string; name: string }; callers: { file: string; line: number }[] }
+      >;
+      const out = Object.values(index).flatMap((e) => e.callers.filter((c) => c.file.startsWith("test/")).map((c) => `${c.line} ${e.def.file} ${e.def.name}`));
+      return out.sort();
+    });
   const cs = (head: string, ...body: string[]): string =>
     `${head}\nnamespace App.Tests { class T : Base { void Run(dynamic x) {\n${body.join("\n")}\n} } }\n`;
 
@@ -1089,9 +1106,95 @@ describe("a call on a type the repo does not declare", () => {
           "namespace App { public static class Ext {\n" +
           "public static void AddApp(this IServiceCollection s) {}\npublic static bool Max(this DbFunctions f, int n) => true;\n" +
           "public static bool IsLocal(this HttpRequest r) => true;\npublic static bool IsNullable(this System.Type t) => true;\n} }\n",
-        "test/T.cs": cs("", "Store.Save();", "x.Services.AddApp();", "x.Services.Save();", "Math.Max(1);", "x?.Fn?.Max(1);", "Request.IsLocal();", "ClrType.IsNullable();"),
+        "test/T.cs": cs("", "Store.Save();", "x.Services.AddApp();", "Math.Max(1);", "x?.Functions?.Max(1);", "Request.IsLocal();", "ClrType.IsNullable();"),
       }),
-    ).toEqual(["3 src/Repo.cs Repo.Save", "4 src/Ext.cs Ext.AddApp", "7 src/Ext.cs Ext.Max", "8 src/Ext.cs Ext.IsLocal", "9 src/Ext.cs Ext.IsNullable"]);
+    ).toEqual(["3 src/Repo.cs Repo.Save", "4 src/Ext.cs Ext.AddApp", "6 src/Ext.cs Ext.Max", "7 src/Ext.cs Ext.IsLocal", "8 src/Ext.cs Ext.IsNullable"]);
+  });
+
+  it("C#: what a member or a cast gives is read as a variable is, whatever its capitals", () => {
+    const src = {
+      "src/Handler.cs": "namespace App { public class Handler { public void Handle() {} } }\n",
+      "src/Repo.cs": "namespace App { public class Repo { public void Save() {} } }\n",
+      "src/Disk.cs": "namespace App { public class Disk { public void Save() {} } }\n",
+    };
+    const uses = cs("", "h.Handle();", "x.Value.Handle();", "x.Current?.Handle();", "((IHandler)x).Handle();", "(x as IHandler).Handle();", "Sync.Result.Handle();", "Outside.Handle();", "repo.Save();", "x.Repo.Save();", "((Repo)x).Save();");
+    const bound = [
+      "10 src/Repo.cs Repo.Save",
+      "11 src/Repo.cs Repo.Save",
+      "12 src/Repo.cs Repo.Save",
+      ...[3, 4, 5, 6, 7, 8].map((line) => `${line} src/Handler.cs Handler.Handle`),
+    ].sort();
+    expect(calls({ ...src, "test/T.cs": uses })).toEqual(bound);
+    // Whatever else the repo declares under the member's name.
+    expect(calls({ ...src, "src/Box.cs": "namespace App { public class Box { public int Value { get; } public int Result; } }\n", "test/T.cs": uses })).toEqual(bound);
+    expect(calls({ ...src, "src/Value.cs": "namespace App { public class Value { public void Clear() {} } }\n", "test/T.cs": uses })).toEqual(bound);
+  });
+
+  // The same two readings again: what narrows one narrows the other.
+  it("C#: a name of the core library's needs the class named, by the receiver or in the file", () => {
+    const src = {
+      "src/Args.cs": "namespace App { public class DbArgs { public void Add(int n) {} public override string ToString() => null; } }\n",
+      "src/Ext.cs": "namespace App { public static class Ext { public static bool Contains(this DbFunctions f, int n) => true; } }\n",
+    };
+    const at = (...body: string[]): string[] => calls({ ...src, "test/T.cs": cs("", ...body) });
+    const others = ["rows.Add(1);", "x.Rows.Add(1);", "((IList)x).Add(1);", "x.Rows.ToString();", "rows.Contains(1);"];
+    expect(at(...others)).toEqual([]);
+    expect(at("dbArgs.Add(1);", "x.DbArgs.Add(1);", "((DbArgs)x).Add(1);", "dbArgs.ToString();", "x.Functions.Contains(1);")).toEqual([
+      "3 src/Args.cs DbArgs.Add",
+      "4 src/Args.cs DbArgs.Add",
+      "5 src/Args.cs DbArgs.Add",
+      "6 src/Args.cs DbArgs.ToString",
+      "7 src/Ext.cs Ext.Contains",
+    ]);
+    // A file that writes the class may hold one under any name.
+    expect(at(...others, "DbArgs rows;")).toEqual([3, 4, 5].map((line) => `${line} src/Args.cs DbArgs.Add`));
+  });
+
+  it("C#: a value named after a type reaches what the type inherits", () => {
+    const src = {
+      "src/Base.cs": "namespace App { public class TypeBase { public void Find() {} } }\n",
+      "src/EntityType.cs": "namespace App { public class EntityType : TypeBase { } }\n",
+      "test/Fake.cs": "namespace App.Tests { public class Fake { public void Find() {} } }\n",
+    };
+    expect(calls({ ...src, "test/T.cs": cs("", "entityType.Find();", "x.EntityType.Find();", "((EntityType)x).Find();", "_entityType.Find();") })).toEqual(
+      [3, 4, 5, 6].map((line) => `${line} src/Base.cs TypeBase.Find`),
+    );
+  });
+
+  it("C#: a type written after its namespace is that type", () => {
+    const src = {
+      "src/Ext.cs": "namespace App { public static class Ext { public static bool Exists(this Repo r, string s) => true; } }\n",
+      "src/Helper.cs": "namespace App.Lib { public static class Helper { public static void Run() {} } }\n",
+      "src/Other.cs": "namespace App { public class Other { public void Run() {} } }\n",
+    };
+    expect(
+      calls({
+        ...src,
+        "test/T.cs": cs("using Vendor.Tools;", 'File.Exists("y");', 'System.IO.File.Exists("x");', "global::Any.Disk.Exists(1);", "Vendor.Disk.Exists(1);", "App.Lib.Helper.Run();", "System.Tools.Outside.Run();"),
+      }),
+    ).toEqual(["7 src/Helper.cs Helper.Run"]);
+  });
+
+  it("C#: base.X() reaches a protected member of a base in another file", () => {
+    const src = {
+      "src/Page.cs": "namespace App { public class Page { protected virtual void OnInit() {} protected internal virtual void OnLoad() {} private void OnExit() {} } }\n",
+      "src/Form.cs": "namespace App { public class Form { protected virtual void OnInit() {} protected virtual void OnExit() {} } }\n",
+    };
+    const body = "public void Run(dynamic x) {\nbase.OnInit();\nbase.OnLoad();\nbase.OnExit();\nx.OnInit();\n} } }\n";
+    expect(calls({ ...src, "test/T.cs": `namespace App.Tests { class T : Page { ${body}` })).toEqual(["2 src/Page.cs Page.OnInit", "3 src/Page.cs Page.OnLoad"]);
+    expect(calls({ ...src, "test/T.cs": `namespace App.Tests { class T : Outside { ${body}` })).toEqual([]);
+  });
+
+  // No class is recorded for a method there: a name is all there is to go by.
+  it("C#, regex tier: a call on a type is inferred by name, as one on a variable", () => {
+    expect(
+      regexCalls({
+        "src/Helper.cs": "namespace App;\npublic static class Helper\n{\n    public static void Run() { }\n    public static void Close(this Repo r) { }\n}\n",
+        "src/Repo.cs": "namespace App;\npublic class Repo\n{\n    public void Save() { }\n    private void Hide() { }\n    public class Row { }\n}\n",
+        "src/Color.cs": "namespace App;\npublic enum Color { Red }\n",
+        "test/T.cs": cs("", "Helper.Run();", "App.Helper.Run();", "x.Repo.Save();", "Repo.Close();", "repo.Save();", "x.Hide();", "Paint.Color();", "Outside.Nothing();", "new App.Repo.Row();").replace("void Run", "void Test"),
+      }),
+    ).toEqual(["3 src/Helper.cs Run", "4 src/Helper.cs Run", "11 src/Repo.cs Row", "5 src/Repo.cs Save", "6 src/Helper.cs Close", "7 src/Repo.cs Save"].sort());
   });
 
   it("C#: a type's member is found past its homonym in the same file", () => {

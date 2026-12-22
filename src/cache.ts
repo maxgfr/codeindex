@@ -36,7 +36,7 @@ function ref(v: unknown): boolean {
 }
 
 function call(v: unknown): boolean {
-  return object(v) && string(v.name) && line(v.line) && (v.receiver === undefined || string(v.receiver)) && (v.onValue === undefined || v.onValue === true);
+  return object(v) && string(v.name) && line(v.line) && (v.receiver === undefined || string(v.receiver)) && (v.receiverIs === undefined || v.receiverIs === "new" || v.receiverIs === "value");
 }
 
 function importAlias(v: unknown): boolean {

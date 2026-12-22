@@ -136,6 +136,26 @@ const RUBY_CORE = new Set(
   ).split(" "),
 );
 
+// C#'s everyday names, the same way: the methods of `object`, `string`, the
+// collections, LINQ, `IDisposable` and the comparisons. `rows.Add(r)` is a
+// list's, whatever class of the repo declares the one `Add`, unless the
+// receiver names that class or the file does. What about any object answers to
+// is only the class's the receiver names.
+const CSHARP_OBJECT = new Set(["Equals", "GetHashCode", "GetType", "ToString", "Dispose", "DisposeAsync"]);
+const CSHARP_CORE = new Set([
+  ...CSHARP_OBJECT,
+  ...(
+    "CompareTo Compare " +
+    "Add AddRange TryAdd Remove RemoveAt RemoveAll RemoveRange Clear Contains ContainsKey ContainsValue TryGetValue IndexOf Insert InsertRange " +
+    "CopyTo GetEnumerator MoveNext Sort Push Pop Peek Enqueue Dequeue TryDequeue UnionWith ExceptWith IntersectWith " +
+    "StartsWith EndsWith Substring Split Trim TrimStart TrimEnd Replace ToLower ToUpper ToLowerInvariant ToUpperInvariant PadLeft PadRight " +
+    "Aggregate All Any Append AsEnumerable Average Cast Concat Count DefaultIfEmpty Distinct ElementAt ElementAtOrDefault Except First FirstOrDefault " +
+    "GroupBy GroupJoin Intersect Join Last LastOrDefault LongCount Max MaxBy Min MinBy OfType Order OrderBy OrderByDescending Prepend Reverse " +
+    "Select SelectMany SequenceEqual Single SingleOrDefault Skip SkipLast SkipWhile Sum Take TakeLast TakeWhile ThenBy ThenByDescending " +
+    "ToArray ToDictionary ToHashSet ToList ToLookup Union Where Zip"
+  ).split(" "),
+]);
+
 // Receivers that name the enclosing object: JS/TS/Java/C#/C++ `this`, Rust and
 // Ruby `self` (recorded by both tiers), PHP's `$this` (as "this"), Python's
 // `self`/`cls`.
@@ -147,11 +167,14 @@ const FUNCTION_KINDS = new Set(["function", "method", "def", "constructor", "ope
 // → the declaration). Deeper chains are rare, and each hop widens the set.
 const MAX_HOPS = 3;
 
+// A C# method whose class is not recorded, as the regex tier gives them all.
+const isOwnerless = (d: CodeSymbol): boolean => d.parent === undefined && d.kind === "method";
+
 export interface CallSite {
   name: string;
   line: number;
   receiver?: string;
-  onValue?: true;
+  receiverIs?: "new" | "value";
 }
 
 /** What one call site binds to. `corroborated`: stated evidence (the file itself, an import, a re-export chain, package membership) backs it; false for a name-only inference. */
@@ -589,7 +612,10 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
   // Every base a type states anywhere (extends, implements, a Ruby include),
   // by last segment, read once: `Child.make()` reaches `Base.make`.
   let bases: Map<string, string[]> | undefined;
+  const ancestorsMemo = new Map<string, Set<string>>();
   const ancestorsOf = (type: string): Set<string> => {
+    const known = ancestorsMemo.get(type);
+    if (known) return known;
     if (!bases) {
       bases = new Map();
       for (const file of scan.files)
@@ -601,6 +627,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         }
     }
     const out = new Set<string>();
+    ancestorsMemo.set(type, out);
     const queue = [type];
     while (queue.length && out.size < 32) {
       for (const b of bases.get(queue.shift()!) ?? []) if (!out.has(b) && b !== type) out.add(b), queue.push(b);
@@ -628,6 +655,24 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       if (family === "csharp") for (const seg of file.pkg?.split(".") ?? []) d.values.add(seg);
     }
     return d;
+  };
+
+  // C#'s protected members, which `base.f()` reaches from another file.
+  let protectedMembers: Map<string, CodeSymbol[]> | undefined;
+  const protectedNamed = (name: string): CodeSymbol[] => {
+    if (!protectedMembers) {
+      protectedMembers = new Map();
+      for (const file of scan.files) {
+        if (familyOf(file.lang) !== "csharp") continue;
+        for (const s of file.symbols) {
+          if (s.exported || s.kind !== "method" || !/\bprotected\b/.test(s.signature ?? "")) continue;
+          const list = protectedMembers.get(s.name);
+          if (list) list.push(s);
+          else protectedMembers.set(s.name, [s]);
+        }
+      }
+    }
+    return protectedMembers.get(name) ?? [];
   };
 
   // Declarations nested in a FUNCTION (a closure, a helper `def` inside a
@@ -901,7 +946,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
     // When the receiver names a type, its members come first: the type itself
     // (`Greeter.make()`, a declared `c *Context`), else one the receiver is
     // named after (`engine` → Engine).
-    const preferParent = (list: CodeSymbol[], typeHint: string | undefined, receiver: string | undefined): CodeSymbol[] => {
+    const preferParent = (list: readonly CodeSymbol[], typeHint: string | undefined, receiver: string | undefined): readonly CodeSymbol[] => {
       if (typeHint !== undefined && list.some((d) => d.parent === typeHint)) return list.filter((d) => d.parent === typeHint);
       // A module or class named with its namespace (`App.Worker`, `Net::HTTP`).
       if (typeHint !== undefined && list.some((d) => d.parent !== undefined && lastSegment(d.parent) === typeHint))
@@ -926,7 +971,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       selfType?: string;
       typeHint?: string;
       typed?: boolean;
-      onValue?: boolean; // see CallSite
+      built?: boolean; // typed, by `new`
       results: Map<string, Resolved | null>;
     }
     const reading = (shape: Shape, receiver?: string, selfType?: string, typeHint?: string, typed?: boolean): Reading =>
@@ -955,6 +1000,10 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
     // is a call's result, not a value or type of that name.
     const functionResult = (receiver: string): boolean =>
       CAPITAL_FUNCTIONS.has(family) && /^[A-Z]/.test(receiver) && receiverKind(receiver) === "function";
+    // Whether the file writes a type's name anywhere.
+    let written: Set<string> | undefined;
+    const mentions = (type: string): boolean =>
+      (written ??= new Set([...(f.idents ?? []), ...(f.calls ?? []).flatMap((c) => (c.receiver === undefined ? c.name : [c.name, c.receiver]))])).has(type);
     const BARE = reading("bare");
     const OUTSIDE = reading("outside");
     // A member call on something with no name: some object's method, with
@@ -977,7 +1026,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
           if (!rustModules?.has(receiver)) (rustModules ??= new Map()).set(receiver, [f.rel]);
         }
       }
-      const key = c.onValue ? `${receiver}\u0000value` : receiver;
+      const key = c.receiverIs ? `${receiver}\u0000${c.receiverIs}` : receiver;
       let r = byReceiver.get(key);
       if (r) return r;
       const self = (t: string | undefined): Reading => reading("self", receiver, t, t);
@@ -992,15 +1041,17 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         // Imported from outside the repo (`from pathlib import Path`): nothing
         // here is what it calls. Only when resolution SAYS external — an
         // in-repo path it could not place is not outside.
-        else if (!recall && aliases.names.get(receiver)?.external === true) r = OUTSIDE;
+        else if (!recall && c.receiverIs !== "value" && aliases.names.get(receiver)?.external === true) r = OUTSIDE;
         else if (!recall && functionResult(receiver)) r = UNNAMED;
         else if (!SHAPED.has(family)) {
           // A variable named after a type this file declares: `store.get()`.
           const named = typeNamedLike(receiver);
-          r = named ? self(named) : reading("foreign", receiver, undefined, aliases.names.get(receiver)?.name ?? receiver, (family === "csharp" && aliases.names.has(receiver)) || namesType(receiver));
+          // What a C# member or cast gives is a value, whatever its capitals.
+          const type = c.receiverIs !== "value" && ((family === "csharp" && aliases.names.has(receiver)) || namesType(receiver));
+          r = named ? self(named) : reading("foreign", receiver, undefined, aliases.names.get(receiver)?.name ?? receiver, type);
         }
         if (r) {
-          if (c.onValue && r.shape === "foreign") r = { ...r, onValue: true };
+          if (c.receiverIs === "new" && r.shape === "foreign") r = { ...r, built: true };
           byReceiver.set(key, r);
           return r;
         }
@@ -1054,10 +1105,23 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
 
     const resolve = (name: string, how: Reading): Resolved | null => {
       const { shape, receiver, selfType, typeHint } = how;
+      // The type a C# variable, property or cast is named after, and its bases.
+      let named: Set<string> | undefined;
+      const namedTypes = (): Set<string> => {
+        if (named) return named;
+        const type = (typeHint ?? receiver ?? "").replace(/^_+/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
+        return (named = new Set([type, ...ancestorsOf(type)]));
+      };
+      // A C# extension method of a type the receiver is named after:
+      // `Request.IsLocal()` for `this HttpRequest`.
+      const extendsNamed = (d: CodeSymbol): boolean => {
+        const of = EXTENSION.exec(d.signature ?? "")?.[1];
+        return of !== undefined && typeHint !== undefined && (of.endsWith(typeHint) || typeHint.endsWith(of));
+      };
       // A receiver that names a type reaches that type's members — its own,
       // or a trait's or interface's it may implement — or nothing:
       // `new TextEncoder().encode()` is no call to a free function `encode`.
-      const membersOfType = (list: CodeSymbol[]): CodeSymbol[] => {
+      const membersOfType = (list: readonly CodeSymbol[]): CodeSymbol[] => {
         // Ruby and C++ qualify a nested type's name (`Net::HTTPResponse`).
         const own = list.filter((d) => d.parent !== undefined && lastSegment(d.parent) === typeHint);
         if (own.length) return own;
@@ -1070,8 +1134,15 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         }
         return list.filter((d) => d.parent !== undefined && up.has(lastSegment(d.parent)));
       };
-      const prefer = (list: CodeSymbol[]): CodeSymbol[] => {
-        if (!how.typed || recall) return preferParent(list, typeHint, receiver);
+      const prefer = (list: readonly CodeSymbol[]): readonly CodeSymbol[] => {
+        if (!how.typed || recall) {
+          const own = preferParent(list, typeHint, receiver);
+          if (family !== "csharp" || recall || own.length < list.length) return own;
+          // Of a type the receiver names, the member may be a base's.
+          const nearest = [...namedTypes()].find((t) => list.some((d) => d.parent === t));
+          return nearest === undefined ? own : list.filter((d) => d.parent === nearest);
+        }
+        if (family === "csharp") return list.filter(isOwnerless);
         const members = membersOfType(list);
         if (members.length) return members;
         if (STATED_BASES.has(family) && typeHint !== undefined && !declaredIn(family).names.has(typeHint)) return [];
@@ -1082,6 +1153,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       // class declaring it: `scope.include?(v)` and `Scope.new.include?(v)` name
       // Scope, `self.include?(v)` a base or a mixin of the class around it.
       const rubyCore = family === "ruby" && !recall && RUBY_CORE.has(name);
+      const csharpCore = family === "csharp" && !recall && !how.typed && shape !== "bare" && CSHARP_CORE.has(name);
       const plain = (n: string): string => n.replace(/\W|_/g, "").toLowerCase();
       const saysOwner = (d: CodeSymbol): boolean => {
         if (how.typed) return true;
@@ -1089,6 +1161,16 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         const owner = lastSegment(d.parent);
         if (selfType !== undefined) return ancestorsOf(selfType).has(owner);
         return plain(owner) === plain(typeHint ?? receiver ?? "");
+      };
+      const core = (list: readonly CodeSymbol[]): readonly CodeSymbol[] => {
+        if (rubyCore) return list.filter(saysOwner);
+        // The regex tier does not say whose a method is.
+        if (!csharpCore || list.some(isOwnerless)) return list;
+        return list.filter(
+          (d) =>
+            d.parent !== undefined &&
+            (namedTypes().has(d.parent) || saysOwner(d) || extendsNamed(d) || (!CSHARP_OBJECT.has(name) && mentions(d.parent))),
+        );
       };
       // Rust: a tuple variant is reached through its enum (`ParseResult::Ok(…)`,
       // whose receiver names the enum), bare only where its own file imports
@@ -1180,30 +1262,32 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       }
 
       // C#: a named type's member, looked for among all of its own (the tables
-      // below keep one homonym per file); else an extension method, on a value
-      // (`new Doc().Print()`, `x.Services.AddApp()`) or on the enclosing
-      // object's property when it is named after its type (`Request.IsLocal()`
-      // for `this HttpRequest`, `ClrType.IsNullable()` for `this Type`).
-      // `Assert.Contains()` is no extension's.
+      // below keep one homonym per file); else an extension method, on what
+      // `new` builds or on the enclosing object's property when it is named
+      // after its type (`Request.IsLocal()` for `this HttpRequest`,
+      // `ClrType.IsNullable()` for `this Type`). `Assert.Contains()` is no
+      // extension's.
       if (family === "csharp" && how.typed && !recall) {
         const all = (byName.get(callee) ?? []).filter((d) => d.exported && familyOf(d.lang) === family && d.file !== f.rel);
+        if (receiver === "super") for (const d of protectedNamed(callee)) if (d.file !== f.rel) all.push(d);
         let found = membersOfType(all);
         if (!found.length)
-          found = all.filter((d) => {
-            const of = EXTENSION.exec(d.signature ?? "")?.[1];
-            return of !== undefined && (how.onValue === true || of.endsWith(typeHint!) || typeHint!.endsWith(of));
-          });
+          found = all.filter((d) => (how.built === true ? EXTENSION.test(d.signature ?? "") : extendsNamed(d)));
         const firsts = [...new Map(found.map((d) => [d.file, d] as const).reverse()).values()];
         const stated = new Set(corroborated(callee, "any").map((d) => d.file));
-        const near = firsts.filter((d) => stated.has(d.file));
+        const imported = scope.targets(f.rel);
+        const near = firsts.filter((d) => stated.has(d.file) || (!d.exported && imported?.has(d.file)));
         const tail = isTail(f.rel);
         const chosen = pickCandidate(f.rel, near.length ? near : firsts.filter((d) => !isTestCase(d.file) && (tail || !isTail(d.file))), scope.namespaceOf);
-        return chosen ? { hit: { def: chosen, corroborated: near.length > 0 }, local: false } : null;
+        if (chosen) return { hit: { def: chosen, corroborated: near.length > 0 }, local: false };
+        // The regex tier does not say whose a method is: the steps below infer
+        // among those, as they do for a variable.
+        if (found.length || !all.some(isOwnerless)) return null;
       }
 
       // 3. Everything the file reaches by stated evidence.
       const reached = corroborated(callee, pool);
-      const stated = prefer(family === "rust" ? reached.filter(reachable) : rubyCore ? reached.filter(saysOwner) : reached);
+      const stated = prefer(family === "rust" ? reached.filter(reachable) : core(reached));
       if (stated.length) {
         const chosen = pickCandidate(f.rel, stated, scope.namespaceOf);
         return chosen ? { hit: { def: chosen, corroborated: true }, local: false } : null;
@@ -1213,7 +1297,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       const group = exportedGroup(callee, family, recall ? "any" : guessPool);
       if (!group) return null;
       const outside = defsOutside(group, f.rel);
-      const cands = family === "rust" ? outside.filter(reachable) : rubyCore ? outside.filter(saysOwner) : outside;
+      const cands = family === "rust" ? outside.filter(reachable) : core(outside);
       if (!cands.length) return null;
       let guesses: CodeSymbol[] = [...cands];
       if (recall) {

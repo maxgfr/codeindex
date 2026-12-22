@@ -139,10 +139,11 @@ export const SCHEMA_VERSION = 5;
 // v29: a Go import is read from the import declarations alone, no longer from
 // the example in a package's doc comment or from a raw string.
 // v30: C# `using X = A.B;` is recorded as an import alias, its calls say when a
-// capitalised receiver is a value, `base.f()` has the receiver `super`, and the
+// capitalised receiver is a value or built by `new` (`receiverIs`), a regex-tier
+// `new A.B()` has no receiver, `base.f()` has the receiver `super`, and the
 // part of a file its grammar cannot parse still gives its declarations; PHP's
 // `require` is read wherever it is code (`case require`, `RETURN require`), not
-// in a string that quotes one.
+// in a string or a shell command that quotes one.
 export const EXTRACTOR_VERSION = 30;
 
 // The receiver of a call made ON something that has no simple name: a literal,
@@ -303,10 +304,10 @@ export interface FileRecord {
   // `items[0].run()`), and
   // — absent for a bare call (`get()`) or a computed/complex receiver
   // (`fetch().then(...)`). Receiver-gated sink catalogs (ultrasec) key on it.
-  // `onValue` (C#) says a capitalised receiver is no bare name: a member
-  // (`x.Services.Add()`), a construction or a cast, where `Assert.Equal()` may
-  // name a type.
-  calls?: { name: string; line: number; receiver?: string; onValue?: true }[];
+  // `receiverIs` (C#) says a capitalised receiver is no type's name, as it may
+  // be in `Assert.Equal()`: a construction (`new`), or the value of a member
+  // (`x.Services.Add()`) or a cast.
+  calls?: { name: string; line: number; receiver?: string; receiverIs?: "new" | "value" }[];
   // JS/TS named-import bindings (cap 256, deduped, sorted) — feeds the JS/TS
   // import-evidence gate in call resolution.
   importedNames?: string[];

@@ -8749,11 +8749,18 @@ function readReceiver(node, onCallNode = false, typeCalls) {
   if (obj.type === "self" && node.type === "scoped_identifier") return void 0;
   return receiverOf(obj, typeCalls);
 }
-function onCsharpValue(callee, receiver) {
-  if (!callee || receiver === void 0 || !/^[A-Z]/.test(receiver)) return false;
+function csharpReceiverIs(callee, receiver, namespaces) {
+  if (!callee || receiver === void 0 || !/^[A-Z]/.test(receiver)) return void 0;
   let obj = callee.type === "member_binding_expression" ? conditionOf(callee) : callee.childForFieldName("expression");
   while (obj && obj.namedChildren.length === 1 && (TRANSPARENT.test(obj.type) || obj.type === "postfix_unary_expression")) obj = obj.namedChildren[0];
-  return obj !== null && !/^(?:identifier|generic_name|predefined_type)$/.test(obj.type);
+  if (!obj || /^(?:identifier|generic_name|predefined_type)$/.test(obj.type)) return void 0;
+  if (NEW_NODE.test(obj.type)) return "new";
+  const path = obj.endIndex - obj.startIndex < 256 && /^(\w+::)?(\w+)(?:\s*\.\s*\w+)*\s*(?:<[^()]*>)?$/.exec(obj.text);
+  return path && (path[1] !== void 0 || namespaces.has(path[2])) ? void 0 : "value";
+}
+function csharpNamespaceRoot(node) {
+  const name2 = node.type === "using_directive" ? node.namedChildren.at(-1) : node.childForFieldName("name");
+  return /^(?:global::)?(\w+)/.exec(name2?.text ?? "")?.[1];
 }
 function conditionOf(binding) {
   for (let child = binding, n = binding.parent; n; child = n, n = n.parent) {
@@ -10687,20 +10694,20 @@ function capCallSites(sites, max) {
     }
     kept = sites.filter((_, i2) => keep[i2] === 1);
   }
-  return kept.sort((a, b) => byStr(a.name, b.name) || a.line - b.line || byStr(a.receiver ?? "", b.receiver ?? "") || Number(a.onValue ?? 0) - Number(b.onValue ?? 0));
+  return kept.sort((a, b) => byStr(a.name, b.name) || a.line - b.line || byStr(a.receiver ?? "", b.receiver ?? "") || byStr(a.receiverIs ?? "", b.receiverIs ?? ""));
 }
 function collectAll(root, spec, defNames, maxCalls) {
   const identsFound = /* @__PURE__ */ new Set();
   const wantCalls = spec.calls !== void 0;
   const calls = [];
   const callSeen = /* @__PURE__ */ new Set();
-  const addCall = (name2, node, receiver, onValue) => {
+  const addCall = (name2, node, receiver, receiverIs) => {
     if (!name2 || name2 === "_" || name2 === "$" || !CALL_NAME.test(name2)) return;
     const line2 = node.startPosition.row + 1;
-    const key = `${name2} ${line2} ${receiver ?? ""}${onValue ? " value" : ""}`;
+    const key = `${name2} ${line2} ${receiver ?? ""}${receiverIs ? ` ${receiverIs}` : ""}`;
     if (callSeen.has(key)) return;
     callSeen.add(key);
-    calls.push(receiver ? { name: name2, line: line2, receiver, ...onValue ? { onValue } : {} } : { name: name2, line: line2 });
+    calls.push(receiver ? { name: name2, line: line2, receiver, ...receiverIs ? { receiverIs } : {} } : { name: name2, line: line2 });
   };
   const termsFound = /* @__PURE__ */ new Set();
   const addTerms2 = (text) => {
@@ -10713,12 +10720,18 @@ function collectAll(root, spec, defNames, maxCalls) {
   const literals = new LiteralCollector();
   const wantNames = spec.imports?.import_statement !== void 0;
   const namesFound = /* @__PURE__ */ new Set();
+  const csharp2 = spec.lang === "csharp";
+  const namespaces = /* @__PURE__ */ new Set(["System", "Microsoft"]);
   const stack = [root];
   while (stack.length) {
     const node = stack.pop();
     const type = node.type;
     const kids = node.namedChildren;
     const flags2 = typeFlagsOf(type);
+    if (csharp2 && (type === "using_directive" || type === "namespace_declaration" || type === "file_scoped_namespace_declaration")) {
+      const namespace = csharpNamespaceRoot(node);
+      if (namespace !== void 0) namespaces.add(namespace);
+    }
     if (kids.length === 0 && flags2 & T_REF_IDENT) {
       const text = node.text;
       if (REF_IDENT_TEXT.test(text) && !defNames.has(text)) identsFound.add(text);
@@ -10742,7 +10755,7 @@ function collectAll(root, spec, defNames, maxCalls) {
         const callee = node.childForFieldName("function") ?? node.childForFieldName("callee") ?? node.childForFieldName("method") ?? node.childForFieldName("name") ?? node.childForFieldName("target") ?? kids[0] ?? null;
         const inner = callee && spec.calls[callee.type] === "function" ? callee.childForFieldName("function") : null;
         const receiver = readReceiver(inner ?? callee, false, spec.typeCalls) ?? readReceiver(node, true, spec.typeCalls);
-        addCall(readName(callee), node, receiver, spec.lang === "csharp" && onCsharpValue(callee, receiver));
+        addCall(readName(callee), node, receiver, csharp2 ? csharpReceiverIs(callee, receiver, namespaces) : void 0);
       } else if (how === "member") {
         addCall(readName(node.childForFieldName("name")), node, readReceiver(node, false, spec.typeCalls));
       } else if (how === "constructor") {
@@ -11493,7 +11506,7 @@ function introducedAt(line2, index) {
   while (j > 0 && WORD.test(line2[j - 1])) j--;
   return j < i2 && DEF_INTRODUCERS.has(line2.slice(j, i2));
 }
-function collectCallsRegex(content, symbols = [], maxCalls = DEFAULT_MAX_CALLS) {
+function collectCallsRegex(content, symbols = [], maxCalls = DEFAULT_MAX_CALLS, ext = "") {
   const out2 = /* @__PURE__ */ new Map();
   const ownDefLines = new Set(symbols.map((s) => `${s.name} ${s.line}`));
   const lines = content.split("\n");
@@ -11518,7 +11531,8 @@ function collectCallsRegex(content, symbols = [], maxCalls = DEFAULT_MAX_CALLS) 
       if (name2.length < 2 || CALL_KEYWORDS.has(name2)) continue;
       if (introducedAt(line2, m.index)) continue;
       const nameAt = m.index + m[0].lastIndexOf(name2);
-      const receiver = m[1] ?? (line2.slice(0, nameAt).endsWith("super().") ? "super" : afterUnnamedReceiver(line2, nameAt) ? UNNAMED_RECEIVER : void 0);
+      let receiver = m[1] ?? (line2.slice(0, nameAt).endsWith("super().") ? "super" : afterUnnamedReceiver(line2, nameAt) ? UNNAMED_RECEIVER : void 0);
+      if (ext === ".cs" && m[1] !== void 0 && /\bnew\s+[\w.]+$/.test(line2.slice(Math.max(0, nameAt - 200), nameAt))) receiver = void 0;
       const key = `${name2} ${i2 + 1}`;
       if (ownDefLines.has(key) && !introducerCaught.has(key)) {
         if (!fallbackExcluded.has(key)) {
@@ -11644,7 +11658,7 @@ function extractCode(rel2, ext, content, opts = {}) {
   const importSpecs = new Set(refs.filter((r) => !r.soft).map((r) => r.spec));
   const literals = (ast && !sfc ? ast.literals.length ? ast.literals : void 0 : collectLiteralsRegex(content))?.filter((l) => !(l.kind === "string" && importSpecs.has(l.value)));
   const own = ast ? void 0 : extractorCalls(codeExt, code);
-  let calls = ast ? ast.calls : own ? capCallSites(own, opts.maxCallsPerFile ?? DEFAULT_MAX_CALLS) : collectCallsRegex(code, symbols, opts.maxCallsPerFile);
+  let calls = ast ? ast.calls : own ? capCallSites(own, opts.maxCallsPerFile ?? DEFAULT_MAX_CALLS) : collectCallsRegex(code, symbols, opts.maxCallsPerFile, codeExt);
   if (sfc) calls = mergeCalls(calls, collectCallsRegex(sfc.markup, [], opts.maxCallsPerFile), opts.maxCallsPerFile);
   return {
     symbols: [...symbols, ...reexports],
@@ -12123,7 +12137,7 @@ function ref(v) {
   return object(v) && (v.kind === "import" || v.kind === "doc-link") && string(v.spec) && (v.soft === void 0 || v.soft === true);
 }
 function call(v) {
-  return object(v) && string(v.name) && line(v.line) && (v.receiver === void 0 || string(v.receiver)) && (v.onValue === void 0 || v.onValue === true);
+  return object(v) && string(v.name) && line(v.line) && (v.receiver === void 0 || string(v.receiver)) && (v.receiverIs === void 0 || v.receiverIs === "new" || v.receiverIs === "value");
 }
 function importAlias(v) {
   return object(v) && string(v.local) && string(v.name) && (v.from === void 0 || string(v.from));
@@ -16496,7 +16510,10 @@ function createCallBinder(scan2, pairs, opts = {}) {
   const scope = createBindScope(scan2, pairs, opts.ctx);
   let traits;
   let bases;
+  const ancestorsMemo = /* @__PURE__ */ new Map();
   const ancestorsOf = (type) => {
+    const known = ancestorsMemo.get(type);
+    if (known) return known;
     if (!bases) {
       bases = /* @__PURE__ */ new Map();
       for (const file of scan2.files)
@@ -16508,6 +16525,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
         }
     }
     const out2 = /* @__PURE__ */ new Set();
+    ancestorsMemo.set(type, out2);
     const queue = [type];
     while (queue.length && out2.size < 32) {
       for (const b of bases.get(queue.shift()) ?? []) if (!out2.has(b) && b !== type) out2.add(b), queue.push(b);
@@ -16529,6 +16547,22 @@ function createCallBinder(scan2, pairs, opts = {}) {
       if (family === "csharp") for (const seg of file.pkg?.split(".") ?? []) d.values.add(seg);
     }
     return d;
+  };
+  let protectedMembers;
+  const protectedNamed = (name2) => {
+    if (!protectedMembers) {
+      protectedMembers = /* @__PURE__ */ new Map();
+      for (const file of scan2.files) {
+        if (familyOf(file.lang) !== "csharp") continue;
+        for (const s of file.symbols) {
+          if (s.exported || s.kind !== "method" || !/\bprotected\b/.test(s.signature ?? "")) continue;
+          const list = protectedMembers.get(s.name);
+          if (list) list.push(s);
+          else protectedMembers.set(s.name, [s]);
+        }
+      }
+    }
+    return protectedMembers.get(name2) ?? [];
   };
   let byRel;
   const fnParentsMemo = /* @__PURE__ */ new Map();
@@ -16765,6 +16799,8 @@ function createCallBinder(scan2, pairs, opts = {}) {
       return kind === "type" || kind === "unknown" || kind === "function" && !CAPITAL_FUNCTIONS.has(family);
     };
     const functionResult = (receiver) => CAPITAL_FUNCTIONS.has(family) && /^[A-Z]/.test(receiver) && receiverKind(receiver) === "function";
+    let written;
+    const mentions = (type) => (written ??= /* @__PURE__ */ new Set([...f.idents ?? [], ...(f.calls ?? []).flatMap((c2) => c2.receiver === void 0 ? c2.name : [c2.name, c2.receiver])])).has(type);
     const BARE = reading("bare");
     const OUTSIDE = reading("outside");
     const UNNAMED = reading("foreign", UNNAMED_RECEIVER);
@@ -16781,7 +16817,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
           if (!rustModules?.has(receiver)) (rustModules ??= /* @__PURE__ */ new Map()).set(receiver, [f.rel]);
         }
       }
-      const key = c2.onValue ? `${receiver}\0value` : receiver;
+      const key = c2.receiverIs ? `${receiver}\0${c2.receiverIs}` : receiver;
       let r = byReceiver.get(key);
       if (r) return r;
       const self = (t) => reading("self", receiver, t, t);
@@ -16790,14 +16826,15 @@ function createCallBinder(scan2, pairs, opts = {}) {
         else if (aliases.modules.has(receiver)) r = reading("module", receiver);
         else if (ownTypes.has(receiver)) r = self(receiver);
         else if (ownTypeByLast(receiver)) r = self(ownTypeByLast(receiver));
-        else if (!recall && aliases.names.get(receiver)?.external === true) r = OUTSIDE;
+        else if (!recall && c2.receiverIs !== "value" && aliases.names.get(receiver)?.external === true) r = OUTSIDE;
         else if (!recall && functionResult(receiver)) r = UNNAMED;
         else if (!SHAPED.has(family)) {
           const named = typeNamedLike(receiver);
-          r = named ? self(named) : reading("foreign", receiver, void 0, aliases.names.get(receiver)?.name ?? receiver, family === "csharp" && aliases.names.has(receiver) || namesType(receiver));
+          const type = c2.receiverIs !== "value" && (family === "csharp" && aliases.names.has(receiver) || namesType(receiver));
+          r = named ? self(named) : reading("foreign", receiver, void 0, aliases.names.get(receiver)?.name ?? receiver, type);
         }
         if (r) {
-          if (c2.onValue && r.shape === "foreign") r = { ...r, onValue: true };
+          if (c2.receiverIs === "new" && r.shape === "foreign") r = { ...r, built: true };
           byReceiver.set(key, r);
           return r;
         }
@@ -16834,6 +16871,16 @@ function createCallBinder(scan2, pairs, opts = {}) {
     };
     const resolve13 = (name2, how) => {
       const { shape, receiver, selfType, typeHint } = how;
+      let named;
+      const namedTypes = () => {
+        if (named) return named;
+        const type = (typeHint ?? receiver ?? "").replace(/^_+/, "").replace(/^[a-z]/, (c2) => c2.toUpperCase());
+        return named = /* @__PURE__ */ new Set([type, ...ancestorsOf(type)]);
+      };
+      const extendsNamed = (d) => {
+        const of = EXTENSION.exec(d.signature ?? "")?.[1];
+        return of !== void 0 && typeHint !== void 0 && (of.endsWith(typeHint) || typeHint.endsWith(of));
+      };
       const membersOfType = (list) => {
         const own = list.filter((d) => d.parent !== void 0 && lastSegment(d.parent) === typeHint);
         if (own.length) return own;
@@ -16845,7 +16892,13 @@ function createCallBinder(scan2, pairs, opts = {}) {
         return list.filter((d) => d.parent !== void 0 && up.has(lastSegment(d.parent)));
       };
       const prefer = (list) => {
-        if (!how.typed || recall) return preferParent(list, typeHint, receiver);
+        if (!how.typed || recall) {
+          const own = preferParent(list, typeHint, receiver);
+          if (family !== "csharp" || recall || own.length < list.length) return own;
+          const nearest = [...namedTypes()].find((t) => list.some((d) => d.parent === t));
+          return nearest === void 0 ? own : list.filter((d) => d.parent === nearest);
+        }
+        if (family === "csharp") return list.filter(isOwnerless);
         const members = membersOfType(list);
         if (members.length) return members;
         if (STATED_BASES.has(family) && typeHint !== void 0 && !declaredIn(family).names.has(typeHint)) return [];
@@ -16853,6 +16906,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
       };
       if (shape === "outside") return null;
       const rubyCore = family === "ruby" && !recall && RUBY_CORE.has(name2);
+      const csharpCore = family === "csharp" && !recall && !how.typed && shape !== "bare" && CSHARP_CORE.has(name2);
       const plain2 = (n) => n.replace(/\W|_/g, "").toLowerCase();
       const saysOwner = (d) => {
         if (how.typed) return true;
@@ -16860,6 +16914,13 @@ function createCallBinder(scan2, pairs, opts = {}) {
         const owner = lastSegment(d.parent);
         if (selfType !== void 0) return ancestorsOf(selfType).has(owner);
         return plain2(owner) === plain2(typeHint ?? receiver ?? "");
+      };
+      const core = (list) => {
+        if (rubyCore) return list.filter(saysOwner);
+        if (!csharpCore || list.some(isOwnerless)) return list;
+        return list.filter(
+          (d) => d.parent !== void 0 && (namedTypes().has(d.parent) || saysOwner(d) || extendsNamed(d) || !CSHARP_OBJECT.has(name2) && mentions(d.parent))
+        );
       };
       const bareRust = family === "rust" && shape === "bare";
       const scopeLine = receiver?.startsWith(INLINE_SUPER) ? Number(receiver.slice(INLINE_SUPER.length)) : void 0;
@@ -16909,21 +16970,23 @@ function createCallBinder(scan2, pairs, opts = {}) {
       }
       if (family === "csharp" && how.typed && !recall) {
         const all = (byName.get(callee) ?? []).filter((d) => d.exported && familyOf(d.lang) === family && d.file !== f.rel);
+        if (receiver === "super") {
+          for (const d of protectedNamed(callee)) if (d.file !== f.rel) all.push(d);
+        }
         let found = membersOfType(all);
         if (!found.length)
-          found = all.filter((d) => {
-            const of = EXTENSION.exec(d.signature ?? "")?.[1];
-            return of !== void 0 && (how.onValue === true || of.endsWith(typeHint) || typeHint.endsWith(of));
-          });
+          found = all.filter((d) => how.built === true ? EXTENSION.test(d.signature ?? "") : extendsNamed(d));
         const firsts = [...new Map(found.map((d) => [d.file, d]).reverse()).values()];
         const stated2 = new Set(corroborated(callee, "any").map((d) => d.file));
-        const near = firsts.filter((d) => stated2.has(d.file));
+        const imported = scope.targets(f.rel);
+        const near = firsts.filter((d) => stated2.has(d.file) || !d.exported && imported?.has(d.file));
         const tail = isTail2(f.rel);
         const chosen2 = pickCandidate(f.rel, near.length ? near : firsts.filter((d) => !isTestCase(d.file) && (tail || !isTail2(d.file))), scope.namespaceOf);
-        return chosen2 ? { hit: { def: chosen2, corroborated: near.length > 0 }, local: false } : null;
+        if (chosen2) return { hit: { def: chosen2, corroborated: near.length > 0 }, local: false };
+        if (found.length || !all.some(isOwnerless)) return null;
       }
       const reached = corroborated(callee, pool);
-      const stated = prefer(family === "rust" ? reached.filter(reachable) : rubyCore ? reached.filter(saysOwner) : reached);
+      const stated = prefer(family === "rust" ? reached.filter(reachable) : core(reached));
       if (stated.length) {
         const chosen2 = pickCandidate(f.rel, stated, scope.namespaceOf);
         return chosen2 ? { hit: { def: chosen2, corroborated: true }, local: false } : null;
@@ -16931,7 +16994,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
       const group = exportedGroup(callee, family, recall ? "any" : guessPool);
       if (!group) return null;
       const outside = defsOutside(group, f.rel);
-      const cands = family === "rust" ? outside.filter(reachable) : rubyCore ? outside.filter(saysOwner) : outside;
+      const cands = family === "rust" ? outside.filter(reachable) : core(outside);
       if (!cands.length) return null;
       let guesses = [...cands];
       if (recall) {
@@ -16956,7 +17019,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
   };
   return { forFile };
 }
-var REFERENCE_KINDS3, STRICT, SHAPED, BARE_IS_FREE, TYPE_CASE, STATED_BASES, VALUE_KINDS, EXTENSION, TRAIT_KINDS, TYPE_KINDS3, CALLABLE_KINDS, CAPITAL_FUNCTIONS, lastSegment, PACKAGE_DIR, PRIVATE_REACH, NOT_CALLABLE, INLINE_SUPER, MAX_BASE_HOPS, PRELUDE_VARIANTS, RUBY_CORE, SELF_NAMES, FUNCTION_KINDS2, MAX_HOPS, NO_ALIASES, isGoTest, declaredRe, aliasMemo, newTables;
+var REFERENCE_KINDS3, STRICT, SHAPED, BARE_IS_FREE, TYPE_CASE, STATED_BASES, VALUE_KINDS, EXTENSION, TRAIT_KINDS, TYPE_KINDS3, CALLABLE_KINDS, CAPITAL_FUNCTIONS, lastSegment, PACKAGE_DIR, PRIVATE_REACH, NOT_CALLABLE, INLINE_SUPER, MAX_BASE_HOPS, PRELUDE_VARIANTS, RUBY_CORE, CSHARP_OBJECT, CSHARP_CORE, SELF_NAMES, FUNCTION_KINDS2, MAX_HOPS, isOwnerless, NO_ALIASES, isGoTest, declaredRe, aliasMemo, newTables;
 var init_bind = __esm({
   "src/bind.ts"() {
     "use strict";
@@ -16991,9 +17054,15 @@ var init_bind = __esm({
     RUBY_CORE = new Set(
       "absolute_path? add? alive? all? allbits? any? anybits? ascii_compatible? ascii_only? autoclose? autoload? between? binmode? blockdev? capitalize! casecmp? casefold? chardev? chomp! chop! class_variable_defined? close_on_exec? closed? collect! compact! compare_by_identity? const_defined? coredump? cover? delete! delete? delete_prefix! delete_suffix! directory? disjoint? downcase! dst? dummy? empty? encode! end_with? eof? eql? equal? even? exclude_end? executable? executable_real? exist? exited? file? filter! finite? fixed_encoding? flatten! fnmatch? friday? frozen? gmt? grpowned? gsub! has_key? has_value? identical? include? infinite? instance_of? instance_variable_defined? integer? intersect? is_a? key? kind_of? lambda? locked? lstrip! map! match? member? merge! method_defined? monday? nan? negative? next! nil? nobits? none? nonzero? odd? one? overlap? owned? pending_interrupt? pipe? positive? private_method_defined? proper_subset? proper_superset? protected_method_defined? public_method_defined? readable? readable_real? real? reject! respond_to? reverse! rotate! rstrip! saturday? scrub! select! setgid? setuid? shuffle! signaled? singleton_class? size? slice! socket? sort! sort_by! squeeze! start_with? sticky? stop? stopped? strip! sub! subset? succ! success? sunday? superset? swapcase! symlink? thread_variable? thursday? tr! tr_s! transform_keys! transform_values! tty? tuesday? unicode_normalize! unicode_normalized? uniq! upcase! utc? valid_encoding? value? wednesday? world_readable? world_writable? writable? writable_real? zero?".split(" ")
     );
+    CSHARP_OBJECT = /* @__PURE__ */ new Set(["Equals", "GetHashCode", "GetType", "ToString", "Dispose", "DisposeAsync"]);
+    CSHARP_CORE = /* @__PURE__ */ new Set([
+      ...CSHARP_OBJECT,
+      ..."CompareTo Compare Add AddRange TryAdd Remove RemoveAt RemoveAll RemoveRange Clear Contains ContainsKey ContainsValue TryGetValue IndexOf Insert InsertRange CopyTo GetEnumerator MoveNext Sort Push Pop Peek Enqueue Dequeue TryDequeue UnionWith ExceptWith IntersectWith StartsWith EndsWith Substring Split Trim TrimStart TrimEnd Replace ToLower ToUpper ToLowerInvariant ToUpperInvariant PadLeft PadRight Aggregate All Any Append AsEnumerable Average Cast Concat Count DefaultIfEmpty Distinct ElementAt ElementAtOrDefault Except First FirstOrDefault GroupBy GroupJoin Intersect Join Last LastOrDefault LongCount Max MaxBy Min MinBy OfType Order OrderBy OrderByDescending Prepend Reverse Select SelectMany SequenceEqual Single SingleOrDefault Skip SkipLast SkipWhile Sum Take TakeLast TakeWhile ThenBy ThenByDescending ToArray ToDictionary ToHashSet ToList ToLookup Union Where Zip".split(" ")
+    ]);
     SELF_NAMES = /* @__PURE__ */ new Set(["self", "cls", "this", "Self"]);
     FUNCTION_KINDS2 = /* @__PURE__ */ new Set(["function", "method", "def", "constructor", "operator"]);
     MAX_HOPS = 3;
+    isOwnerless = (d) => d.parent === void 0 && d.kind === "method";
     NO_ALIASES = { modules: /* @__PURE__ */ new Map(), names: /* @__PURE__ */ new Map() };
     isGoTest = (rel2) => rel2.endsWith("_test.go");
     declaredRe = /* @__PURE__ */ new Map();
