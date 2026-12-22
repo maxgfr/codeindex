@@ -58,14 +58,17 @@ function runCli(
 }
 
 // Serve `body` (Buffer or string) once on a throwaway loopback port.
-async function serveOnce(body: Buffer | string, status = 200): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = http.createServer((_req, res) => {
+async function serveOnce(body: Buffer | string, status = 200): Promise<{ url: string; auth: (string | undefined)[]; close: () => Promise<void> }> {
+  const auth: (string | undefined)[] = [];
+  const server = http.createServer((req, res) => {
+    auth.push(req.headers.authorization);
     res.writeHead(status);
     res.end(body);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as AddressInfo).port;
   return {
+    auth,
     url: `http://127.0.0.1:${port}/asset`,
     close: () =>
       new Promise<void>((r) => {
@@ -607,6 +610,30 @@ describe("CLI grammars status + pull", () => {
       expect(readFileSync(join(cdir, "web-tree-sitter.wasm")).equals(runtime)).toBe(true);
     } finally {
       await srv.close();
+    }
+  });
+
+  it("sends the credentials of CODEINDEX_GRAMMARS_URL and shows none of them", async () => {
+    const gz = gzipSync(makeTar([{ name: "./web-tree-sitter.wasm", data: Buffer.from("dummy") }]));
+    for (const [body, status, said] of [
+      [gz, 200, "fetching grammars from http://***@127.0.0.1"],
+      ["nope", 404, "HTTP 404 from http://***@127.0.0.1"],
+    ] as const) {
+      const srv = await serveOnce(body, status);
+      const url = `${srv.url.replace("//", "//user:hunter2@")}?token=t0k3n`;
+      const env = { ...process.env, ...NEUTRAL, CODEINDEX_GRAMMARS_URL: url, XDG_CACHE_HOME: mk("ci-gr-login-") };
+      try {
+        const pull = await runCli(["grammars", "pull"], env, CLI);
+        expect(pull.status).toBe(status === 200 ? 0 : 1);
+        expect(srv.auth).toEqual([`Basic ${Buffer.from("user:hunter2").toString("base64")}`]);
+        expect(pull.stderr).toContain(said);
+        const st = await runCli(["grammars", "status"], env, CLI);
+        expect(JSON.parse(st.stdout).url).toBe(`${srv.url.replace("//", "//***@")}?token=***`);
+        expect(pull.stdout + pull.stderr + st.stdout + st.stderr).not.toMatch(/user:|hunter2|t0k3n/);
+        await expect(fetchExpectedSha256(url)).rejects.toThrow(/^(HTTP 404 from|invalid sha256 sidecar at) http:\/\/\*\*\*@127[^ ]*token=\*\*\*$/);
+      } finally {
+        await srv.close();
+      }
     }
   });
 

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { dirname, join, resolve, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { ENGINE_VERSION } from "../types.js";
+import { fetchUrl, maskUrl } from "../url.js";
 import { errMessage } from "../util.js";
 
 // The slim grammars-pull tier (v2.14.0). The tree-sitter wasm sidecar
@@ -71,8 +72,8 @@ export async function fetchGrammarsTarball(
   expectedSha256?: string,
   timeoutMs: number = GRAMMARS_DOWNLOAD_TIMEOUT_MS,
 ): Promise<Uint8Array> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+  const res = await fetchUrl(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${maskUrl(url)}`);
   const buf = Buffer.from(await res.arrayBuffer());
   if (expectedSha256) {
     const got = createHash("sha256").update(buf).digest("hex");
@@ -96,11 +97,11 @@ function asBuffer(u: Uint8Array): Buffer {
 // body so a bad sidecar degrades the pull to a clear error rather than silently
 // skipping verification.
 export async function fetchExpectedSha256(url: string, timeoutMs: number = GRAMMARS_CHECKSUM_TIMEOUT_MS): Promise<string> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+  const res = await fetchUrl(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${maskUrl(url)}`);
   const text = await res.text();
   const hex = (text.trim().split(/\s+/)[0] ?? "").toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error(`invalid sha256 sidecar at ${url}`);
+  if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error(`invalid sha256 sidecar at ${maskUrl(url)}`);
   return hex;
 }
 
@@ -346,7 +347,7 @@ export async function pullGrammars(
       return { ok: true, status: "up-to-date", cacheDir, message: `codeindex: grammars already present at ${cacheDir} (up to date)\n` };
     }
   }
-  note(`codeindex: fetching grammars from ${target.url} → ${cacheDir}\n`);
+  note(`codeindex: fetching grammars from ${maskUrl(target.url)} → ${cacheDir}\n`);
   let bytes: Uint8Array;
   try {
     bytes = await fetchGrammarsTarball(target.url, expected);

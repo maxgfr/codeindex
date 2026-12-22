@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { errMessage } from "../util.js";
+import { fetchUrl, maskUrl } from "../url.js";
 
 // The deterministic static-embedding tier (v2.10.0). A *static* embedding model
 // is a plain lookup table: token → row vector. Inference is tokenize → gather
@@ -208,8 +209,8 @@ export async function fetchEmbedModel(
   expectedSha256?: string,
   timeoutMs: number = EMBED_DOWNLOAD_TIMEOUT_MS,
 ): Promise<string> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+  const res = await fetchUrl(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${maskUrl(url)}`);
   const body = await res.text();
   if (expectedSha256) {
     const got = createHash("sha256").update(body).digest("hex");

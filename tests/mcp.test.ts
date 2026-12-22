@@ -681,6 +681,22 @@ describe("MCP server", () => {
     expect(sem.results[0]!.file).toBe("src/client.ts");
   }, 20_000);
 
+  it("embed_status and a failed semantic search show no credentials of the endpoint URL", async () => {
+    const res = await mcpSession(
+      [
+        { id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {} } },
+        { method: "notifications/initialized" },
+        { id: 2, method: "tools/call", params: { name: "embed_status", arguments: { repo: REPO } } },
+        { id: 3, method: "tools/call", params: { name: "search", arguments: { repo: REPO, query: "http client retry", semantic: true } } },
+      ],
+      { CODEINDEX_EMBED_ENDPOINT: "http://user:hunter2@127.0.0.1:1/?key=t0k3n", CODEINDEX_EMBED_DIR: undefined },
+    );
+    const texts = [2, 3].map((id) => res.get(id)!.result!.content![0]!.text);
+    expect(JSON.parse(texts[0]!)).toMatchObject({ endpoint: "http://***@127.0.0.1:1/?key=***", endpointReachable: false });
+    expect(JSON.parse(texts[1]!)).toMatchObject({ tier: "lexical", degradedReason: expect.stringMatching(/^embedding endpoint failed: /) });
+    expect(texts.join()).not.toMatch(/user:|hunter2|t0k3n/);
+  }, 20_000);
+
   it("answers every member of a JSON-RPC batch", async () => {
     const res = await mcpBatch([
       { id: 1, method: "ping" },

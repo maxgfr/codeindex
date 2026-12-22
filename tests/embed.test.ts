@@ -679,8 +679,10 @@ describe("CLI embed + search --semantic", () => {
 });
 
 // Serve `body` (with `status`) on a throwaway loopback port for one pull.
-async function serveOnce(body: string, status = 200): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = http.createServer((_req, res) => {
+async function serveOnce(body: string, status = 200): Promise<{ url: string; auth: (string | undefined)[]; close: () => Promise<void> }> {
+  const auth: (string | undefined)[] = [];
+  const server = http.createServer((req, res) => {
+    auth.push(req.headers.authorization);
     res.writeHead(status, { "content-type": "application/json" });
     res.end(body);
   });
@@ -688,6 +690,7 @@ async function serveOnce(body: string, status = 200): Promise<{ url: string; clo
   const port = (server.address() as AddressInfo).port;
   return {
     url: `http://127.0.0.1:${port}/model.json`,
+    auth,
     close: () =>
       new Promise<void>((r) => {
         server.closeAllConnections?.();
@@ -780,6 +783,33 @@ describe("embed pull — default URL + sha256 verification", () => {
     } finally {
       await srv.close();
     }
+  });
+
+  it("CLI `embed pull` sends the credentials of CODEINDEX_EMBED_URL and prints none of them", async () => {
+    const dest = mkdtempSync(join(tmpdir(), "ci-embed-login-"));
+    tmpDirs.push(dest);
+    const pull = (url: string): Promise<string> =>
+      new Promise((resolve) => {
+        const env = { ...process.env, CODEINDEX_EMBED_URL: url, CODEINDEX_EMBED_DIR: dest };
+        execFile(process.execPath, [CLI, "embed", "pull", "--repo", REPO], { encoding: "utf8", env }, (_err, stdout, stderr) => resolve(stdout + stderr));
+      });
+    for (const [body, status, said] of [
+      [readFileSync(join(MODEL_DIR, "model.json"), "utf8"), 200, "model written to"],
+      ["nope", 404, "HTTP 404 from http://***@127.0.0.1"],
+      ["{}", 200, "missing modelId in http://***@127.0.0.1"],
+    ] as const) {
+      const srv = await serveOnce(body, status);
+      try {
+        const printed = await pull(`${srv.url.replace("//", "//user:hunter2@")}?token=t0k3n`);
+        expect(printed).toContain(said);
+        expect(printed).toContain("/model.json?token=***");
+        expect(printed).not.toMatch(/user:|hunter2|t0k3n/);
+        expect(srv.auth).toEqual([`Basic ${Buffer.from("user:hunter2").toString("base64")}`]);
+      } finally {
+        await srv.close();
+      }
+    }
+    expect(await pull("http://user:hunter2@host:port/model.json")).not.toMatch(/user:|hunter2/);
   });
 
   it("CLI `embed pull` fetches from CODEINDEX_EMBED_URL, writes model.json, and `embed status` reports it", async () => {

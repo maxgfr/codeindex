@@ -25,6 +25,7 @@ import { quantize } from "../src/embed/encode.js";
 import { embeddingUnits } from "../src/embed/index.js";
 import { searchSemantic } from "../src/embed/search.js";
 import { scanRepo } from "../src/scan.js";
+import { sha1 } from "../src/hash.js";
 
 const REPO = fileURLToPath(new URL("./fixtures/mini-repo", import.meta.url));
 const MODEL_DIR = fileURLToPath(new URL("./fixtures/embed-model", import.meta.url));
@@ -53,12 +54,13 @@ async function startMock(
 ): Promise<Mock> {
   const mock: Mock = { url: "", close: async () => {}, embedCalls: 0, texts: [] };
   const server = http.createServer((req, res) => {
-    if (req.method === "GET" && req.url === "/healthz") {
+    const path = req.url!.split("?")[0];
+    if (req.method === "GET" && path === "/healthz") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, model: "mock-mini" }));
       return;
     }
-    if (req.method === "POST" && req.url === "/embed") {
+    if (req.method === "POST" && path === "/embed") {
       const chunks: Buffer[] = [];
       req.on("data", (c) => chunks.push(c as Buffer));
       req.on("end", () => {
@@ -315,6 +317,65 @@ describe("probeEndpoint", () => {
   });
 });
 
+// `http://127.0.0.1:1` with a user and a password in it, and what they are sent as.
+const SECRETS = /us.r|p.ss|t0k3n/;
+const withLogin = (url: string): string => url.replace("//", "//us%40r:p%3Ass@");
+const BASIC = `Basic ${Buffer.from("us@r:p:ss").toString("base64")}`;
+
+describe("credentials in the endpoint URL", () => {
+  it("are sent as an Authorization header, unless the caller sets one", async () => {
+    const seen: (string | undefined)[] = [];
+    const m = await mock((req) => void seen.push(req.headers.authorization) as unknown as boolean);
+    expect(await embedViaEndpoint(["auth"], { url: withLogin(m.url) })).toHaveLength(1);
+    await embedViaEndpoint(["auth"], { url: withLogin(m.url), headers: { Authorization: "Bearer mine" } });
+    await embedViaEndpoint(["auth"], { url: m.url });
+    expect(seen).toEqual([BASIC, "Bearer mine", undefined]);
+    expect(await probeEndpoint(withLogin(m.url))).toBe(true);
+  });
+
+  it("a query token reaches both routes", async () => {
+    expect(embedEndpointUrl("http://h:1/v1/?key=a/b#x")).toBe("http://h:1/v1/embed?key=a/b");
+    expect(embedEndpointUrl("http://h:1/embed?key=a")).toBe("http://h:1/embed?key=a");
+    expect(healthzUrl("http://h:1/embed?key=a")).toBe("http://h:1/healthz?key=a");
+    const m = await mock((req, res) => req.url !== "/embed?key=t0k3n" && void res.writeHead(401).end() === undefined);
+    expect(await embedViaEndpoint(["auth"], { url: `${m.url}?key=t0k3n` })).toHaveLength(1);
+    expect(await probeEndpoint(`${m.url}?key=t0k3n`)).toBe(true);
+    await expect(embedViaEndpoint(["auth"], { url: m.url })).rejects.toThrow(/HTTP 401/);
+  });
+
+  it("are in no error, nor is a query value", async () => {
+    const answers = [
+      [500, "{}"],
+      [200, "{}"],
+      [200, '{"vectors":[[1],[1,2]]}'],
+      [200, `{"vectors":[[${"1,".repeat(200)}1]]}`],
+    ] as const;
+    const urls = answers.map(([status, body]) => async () => {
+      const m = await mock((_req, res) => {
+        res.writeHead(status);
+        res.end(body);
+        return true;
+      });
+      return m.url;
+    });
+    const failure = async (url: string): Promise<string> =>
+      embedViaEndpoint(["x"], { url, maxResponseBytes: 256 }).then(
+        () => "no error",
+        (e: Error) => `${e.message} ${String(e.cause ?? "")}`,
+      );
+    for (const url of urls) {
+      const message = await failure(withLogin(await url()));
+      expect(message).toMatch(/^embedding endpoint http:\/\/\*\*\*@127\.0\.0\.1:\d+\/embed /);
+      expect(message).not.toMatch(SECRETS);
+    }
+    const { url } = await mock((_req, res) => void res.writeHead(401).end() === undefined);
+    expect(await failure(`${url}/?key=t0k3n&t0k3n`)).toMatch(/\/embed\?key=\*\*\*&\*\*\* returned HTTP 401/);
+    expect(await failure("http://us@r:p:ss@host:port")).toMatch(/^not a valid URL: \(an invalid URL, not shown/);
+    expect(await failure("nowhere")).toBe("not a valid URL: nowhere/embed ");
+    expect(await failure(withLogin(await deadUrl()))).not.toMatch(SECRETS);
+  });
+});
+
 describe("CLI wiring — endpoint precedence, success and degradation (exit 0)", () => {
   // Async subprocess (NOT spawnSync): the mock server shares this process's
   // event loop, so a synchronous spawn would deadlock the server for the child.
@@ -409,6 +470,43 @@ describe("CLI wiring — endpoint precedence, success and degradation (exit 0)",
       const mark2 = m.texts.length;
       expect((await run(q, { ...env, CODEINDEX_EMBED_ENDPOINT: m.url })).status).toBe(0);
       expect(m.texts.slice(mark2).flat().length).toBe(corpus);
+    } finally {
+      rmSync(join(repo, ".."), { recursive: true, force: true });
+    }
+  });
+
+  it("credentials in the endpoint URL reach the server, and no output, file or file name", async () => {
+    const seen = new Set<string | undefined>();
+    let status = 200;
+    const m = await mock((req, res) => {
+      seen.add(req.headers.authorization);
+      if (status !== 200) res.writeHead(status).end();
+      return status !== 200;
+    });
+    const repo = join(mkdtempSync(join(tmpdir(), "ci-endpoint-login-")), "repo");
+    cpSync(REPO, repo, { recursive: true });
+    try {
+      const idx = join(repo, ".codeindex");
+      const env = { CODEINDEX_EMBED_ENDPOINT: m.url, CODEINDEX_EMBED_DIR: undefined };
+      const login = { ...env, CODEINDEX_EMBED_ENDPOINT: withLogin(m.url) };
+      const q = ["search", "http client retry", "--repo", repo, "--semantic"];
+      expect((await run(["index", "--repo", repo, "--out", idx], env)).status).toBe(0);
+      const ok = await run(q, login);
+      expect([...seen]).toEqual([BASIC]);
+      expect(JSON.parse(ok.stdout).some((r: { semanticSymbol?: string }) => r.semanticSymbol)).toBe(true);
+      // The name of the cache is a hash of the URL without them.
+      const [cache, ...others] = readdirSync(join(idx, "embed-cache"));
+      expect(others).toEqual([]);
+      expect(cache).toBe(`endpoint-${sha1(`${m.url.replace("//", "//***@")}/embed`).slice(0, 12)}.bin`);
+
+      const out = join(repo, "status.json");
+      expect((await run(["embed", "status", "--repo", repo, "--out", out], login)).status).toBe(0);
+      expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({ endpoint: `${m.url.replace("//", "//***@")}/`, endpointReachable: true });
+      status = 500;
+      const failed = await run(q, login);
+      expect(failed.status).toBe(0);
+      expect(failed.stderr).toContain("returned HTTP 500");
+      expect(failed.stderr + readFileSync(out, "utf8") + ok.stderr).not.toMatch(SECRETS);
     } finally {
       rmSync(join(repo, ".."), { recursive: true, force: true });
     }

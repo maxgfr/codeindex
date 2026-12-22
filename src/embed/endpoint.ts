@@ -20,6 +20,7 @@ import { sha1 } from "../hash.js";
 import { clampTimerMs } from "../util.js";
 import { quantize } from "./encode.js";
 import { EMBED_VERSION } from "./model.js";
+import { fetchUrl, maskUrl } from "../url.js";
 import { embeddingUnits, reusableVectors, unitHash, unitRecord, type EmbeddingIndex, type EmbeddingRecord } from "./index.js";
 
 export interface EmbedEndpointOptions {
@@ -48,20 +49,21 @@ export function resolveEmbedEndpoint(opts: EmbedEndpointOptions = {}): string | 
   return url && url.trim() ? url.trim() : undefined;
 }
 
-function stripTrailingSlash(url: string): string {
-  return url.replace(/\/+$/, "");
+// A base with its path rewritten and its query, which may hold a token, kept.
+function withPath(base: string, path: (p: string) => string): string {
+  const [, before, query = ""] = /^([^?#]*)(\?[^#]*)?/.exec(base)!;
+  return path(before!.replace(/\/+$/, "")) + query;
 }
 
 // The POST /embed URL for a base. Idempotent when the base already ends in
 // /embed (so pointing the env straight at the embed route also works).
 export function embedEndpointUrl(base: string): string {
-  const b = stripTrailingSlash(base);
-  return b.endsWith("/embed") ? b : b + "/embed";
+  return withPath(base, (p) => (p.endsWith("/embed") ? p : p + "/embed"));
 }
 
 // The GET /healthz URL for a base (tolerates a base that already ends in /embed).
 export function healthzUrl(base: string): string {
-  return stripTrailingSlash(base).replace(/\/embed$/, "") + "/healthz";
+  return withPath(base, (p) => p.replace(/\/embed$/, "") + "/healthz");
 }
 
 function resolveTimeout(opts: EmbedEndpointOptions): number {
@@ -126,33 +128,34 @@ export async function embedViaEndpoint(texts: string[], opts: EmbedEndpointOptio
   const base = resolveEmbedEndpoint(opts);
   if (!base) throw new Error("no embedding endpoint configured (set CODEINDEX_EMBED_ENDPOINT or pass opts.url)");
   const url = embedEndpointUrl(base);
+  const shown = maskUrl(url);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), resolveTimeout(opts));
   try {
-    const res = await fetch(url, {
+    const res = await fetchUrl(url, {
       method: "POST",
       headers: { "content-type": "application/json", ...(opts.headers ?? {}) },
       body: JSON.stringify({ texts: texts.map(capText) }),
       signal: controller.signal,
     });
-    if (!res.ok) throw new Error(`embedding endpoint ${url} returned HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`embedding endpoint ${shown} returned HTTP ${res.status}`);
     // Bounded: what the endpoint sends back is read into memory whole.
     const declared = Number(res.headers.get("content-length"));
     const max = opts.maxResponseBytes ?? MAX_RESPONSE_BYTES;
     if (Number.isFinite(declared) && declared > max) {
-      throw new Error(`embedding endpoint ${url} sent ${declared} bytes, past the ${max} accepted`);
+      throw new Error(`embedding endpoint ${shown} sent ${declared} bytes, past the ${max} accepted`);
     }
-    const raw = await readCapped(res, opts.maxResponseBytes ?? MAX_RESPONSE_BYTES, url);
+    const raw = await readCapped(res, opts.maxResponseBytes ?? MAX_RESPONSE_BYTES, shown);
     const data = JSON.parse(raw) as { vectors?: unknown };
     const vectors = data.vectors;
     if (!Array.isArray(vectors) || !vectors.every((v) => Array.isArray(v) && v.every((x) => typeof x === "number" && Number.isFinite(x)))) {
-      throw new Error(`embedding endpoint ${url} returned a malformed { vectors } payload`);
+      throw new Error(`embedding endpoint ${shown} returned a malformed { vectors } payload`);
     }
     // One model, one dimension. Rows of different lengths used to be kept, and
     // the index took the longest as its dim: the shorter vectors were then
     // compared against the query over dimensions they do not have.
     if (vectors.some((v) => (v as number[]).length !== (vectors[0] as number[]).length)) {
-      throw new Error(`embedding endpoint ${url} returned vectors of different dimensions`);
+      throw new Error(`embedding endpoint ${shown} returned vectors of different dimensions`);
     }
     return vectors as number[][];
   } finally {
@@ -166,7 +169,7 @@ export async function probeEndpoint(base: string, opts: EmbedEndpointOptions = {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), resolveTimeout(opts));
   try {
-    const res = await fetch(healthzUrl(base), { signal: controller.signal, headers: opts.headers });
+    const res = await fetchUrl(healthzUrl(base), { signal: controller.signal, headers: opts.headers });
     return res.ok;
   } catch {
     return false;

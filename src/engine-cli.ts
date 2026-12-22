@@ -76,6 +76,7 @@ import { buildEmbeddingIndex, sameEmbeddings, serializeEmbeddings } from "./embe
 import { readEmbeddingsFile, writeEmbeddingsFileAtomic } from "./embed/persist.js";
 import { explainSemantic } from "./embed/search.js";
 import { EMBED_IMAGE_VERSION, resolveEmbedEndpoint, buildEndpointIndex, embedEndpointUrl, encodeQueryViaEndpoint, endpointModelId, probeEndpoint } from "./embed/endpoint.js";
+import { maskUrl } from "./url.js";
 import { errMessage, have, sh } from "./util.js";
 import { lspStatus, callersWithLsp, referencesWithLsp } from "./lsp/index.js";
 import { profileNames, toolsInProfiles } from "./mcp/tools.js";
@@ -1781,13 +1782,14 @@ export async function runCli(rawArgv: string[]): Promise<void> {
           // into embeddings.bin. They are still worth keeping between runs —
           // otherwise every search re-POSTs the whole corpus — so, when this
           // repo has an index (`index` wrote cache.json), they are cached
-          // beside it under the endpoint's URL and model fingerprint, and a
+          // beside it under the endpoint's URL (its credentials left out: a
+          // short hash of a password can be guessed) and model fingerprint, and a
           // search sends only the units whose text is new.
           // indexDirPath, as everywhere else: an absolute --index used to be
           // joined under the repo, so its cache was never found and was written
           // into a phantom <repo>/<abs path>.
           const cacheFile = existsSync(join(indexDirPath(flags.repo, indexDir), "cache.json"))
-            ? join(indexDirPath(flags.repo, indexDir), "embed-cache", `endpoint-${sha1(embedEndpointUrl(endpoint)).slice(0, 12)}.bin`)
+            ? join(indexDirPath(flags.repo, indexDir), "embed-cache", `endpoint-${sha1(embedEndpointUrl(maskUrl(endpoint))).slice(0, 12)}.bin`)
             : undefined;
           const modelId = cacheFile ? await endpointModelId() : undefined;
           const previous = cacheFile ? readEmbeddingsFile(cacheFile) : undefined;
@@ -1797,7 +1799,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
           fused = explainSemantic(scan, flags.positional, index, { ...searchOpts, queryVec });
         } catch (e) {
           process.stderr.write(
-            `codeindex: embedding endpoint ${endpoint} unavailable (${e instanceof Error ? e.message : e}) — returning lexical results\n`,
+            `codeindex: embedding endpoint ${maskUrl(endpoint)} unavailable (${e instanceof Error ? e.message : e}) — returning lexical results\n`,
           );
         }
         if (fused) answer(fused);
@@ -1845,7 +1847,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
           : modelError
             ? { present: true, dir: modelDir, error: modelError }
             : { present: false },
-        endpoint: endpoint ?? null,
+        endpoint: endpoint ? maskUrl(endpoint) : null,
       };
       // When an endpoint is configured, actually probe its reachability.
       if (endpoint) status.endpointReachable = await probeEndpoint(endpoint);
@@ -1906,7 +1908,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
       const { url, sha256 } = resolveEmbedPullUrl();
       const destDir = process.env.CODEINDEX_EMBED_DIR ?? join(flags.repo, ".codeindex", "models");
       mkdirSync(destDir, { recursive: true });
-      process.stderr.write(`codeindex: fetching model from ${url} → ${join(destDir, "model.json")}\n`);
+      process.stderr.write(`codeindex: fetching model from ${maskUrl(url)} → ${join(destDir, "model.json")}\n`);
       let body: string;
       try {
         // Follows redirects (GitHub → CDN) and verifies sha256 for the default asset.
@@ -1920,7 +1922,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
         // Shape-validate BEFORE writing: a JSON-valid but shape-invalid asset
         // would otherwise land on disk and turn every later semantic search
         // into a hard loadEmbedModel error instead of the documented degrade.
-        parseEmbedModel(JSON.parse(body), url);
+        parseEmbedModel(JSON.parse(body), maskUrl(url));
       } catch (e) {
         process.stderr.write(
           `codeindex: pull failed — response is not a valid model.json (${errMessage(e)}) (nothing written)\n`,
@@ -1985,7 +1987,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
           of: EXTENDED_GRAMMARS.size,
           missing: [...EXTENDED_GRAMMARS].filter((k) => !extended.includes(k)).sort(),
         },
-        url: target.url,
+        url: maskUrl(target.url),
       };
       emit(JSON.stringify(status, null, 2) + "\n", flags.out);
     } else if (sub === "pull") {

@@ -12814,6 +12814,50 @@ var init_status = __esm({
   }
 });
 
+// src/url.ts
+function maskUrl(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return /[@?#]/.test(url) ? "(an invalid URL, not shown: it may hold credentials)" : url;
+  }
+  if (!u.username && !u.password && !u.search && !u.hash) return url;
+  if (u.username || u.password) u.username = "***";
+  u.password = "";
+  if (u.search) u.search = u.search.slice(1).split("&").map((p) => (p.includes("=") ? p.slice(0, p.indexOf("=") + 1) : "") + "***").join("&");
+  if (u.hash) u.hash = "***";
+  return u.href;
+}
+function decoded(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+async function fetchUrl(url, init2) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error(`not a valid URL: ${maskUrl(url)}`);
+  }
+  if (!u.username && !u.password) return fetch(url, init2);
+  const headers = new Headers(init2.headers);
+  if (!headers.has("authorization")) {
+    headers.set("authorization", `Basic ${Buffer.from(`${decoded(u.username)}:${decoded(u.password)}`).toString("base64")}`);
+  }
+  u.username = "";
+  u.password = "";
+  return fetch(u.href, { ...init2, headers });
+}
+var init_url = __esm({
+  "src/url.ts"() {
+    "use strict";
+  }
+});
+
 // src/resolve.ts
 import { posix as posix2 } from "path";
 import { join as join10 } from "path";
@@ -13365,16 +13409,16 @@ function resolveDocLink(fromRel, spec, ctx) {
     posix2.join(q, "index.md"),
     posix2.join(q, "index.mdx")
   ];
-  let decoded = p;
+  let decoded2 = p;
   try {
-    decoded = at(decodeURIComponent(target));
+    decoded2 = at(decodeURIComponent(target));
   } catch {
   }
-  if (decoded.startsWith("..")) return { kind: "dangling", reason: "escapes-repo-root" };
-  const hit = firstExisting(ctx, decoded === p ? probes(p) : [...probes(p), ...probes(decoded)]);
+  if (decoded2.startsWith("..")) return { kind: "dangling", reason: "escapes-repo-root" };
+  const hit = firstExisting(ctx, decoded2 === p ? probes(p) : [...probes(p), ...probes(decoded2)]);
   if (hit) return { kind: "resolved", target: hit };
-  if ([p, decoded].some((q) => !q || ctx.dirSet.has(q))) return { kind: "external" };
-  if (ctx.root && [p, decoded].some((q) => linkTargetExists(ctx.root, q, ctx.linkTargets, ctx.outputs))) return { kind: "external" };
+  if ([p, decoded2].some((q) => !q || ctx.dirSet.has(q))) return { kind: "external" };
+  if (ctx.root && [p, decoded2].some((q) => linkTargetExists(ctx.root, q, ctx.linkTargets, ctx.outputs))) return { kind: "external" };
   return { kind: "dangling", reason: "missing-target" };
 }
 function resolveJs(fromRel, rawSpec, ctx) {
@@ -19996,8 +20040,8 @@ function resolveEmbedPullUrl() {
   return { url: DEFAULT_EMBED_URL, sha256: EMBED_ASSET_SHA256 };
 }
 async function fetchEmbedModel(url, expectedSha256, timeoutMs = EMBED_DOWNLOAD_TIMEOUT_MS) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+  const res = await fetchUrl(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${maskUrl(url)}`);
   const body2 = await res.text();
   if (expectedSha256) {
     const got = createHash3("sha256").update(body2).digest("hex");
@@ -20012,6 +20056,7 @@ var init_model = __esm({
   "src/embed/model.ts"() {
     "use strict";
     init_util();
+    init_url();
     EMBED_VERSION = 4;
     DEFAULT_EMBED_DIRNAME = "models";
     DEFAULT_EMBED_URL = "https://github.com/maxgfr/codeindex/releases/download/embed-model-v1/model.json";
@@ -20363,15 +20408,15 @@ function resolveEmbedEndpoint(opts = {}) {
   const url = opts.url ?? process.env.CODEINDEX_EMBED_ENDPOINT;
   return url && url.trim() ? url.trim() : void 0;
 }
-function stripTrailingSlash(url) {
-  return url.replace(/\/+$/, "");
+function withPath(base, path) {
+  const [, before, query = ""] = /^([^?#]*)(\?[^#]*)?/.exec(base);
+  return path(before.replace(/\/+$/, "")) + query;
 }
 function embedEndpointUrl(base) {
-  const b = stripTrailingSlash(base);
-  return b.endsWith("/embed") ? b : b + "/embed";
+  return withPath(base, (p) => p.endsWith("/embed") ? p : p + "/embed");
 }
 function healthzUrl(base) {
-  return stripTrailingSlash(base).replace(/\/embed$/, "") + "/healthz";
+  return withPath(base, (p) => p.replace(/\/embed$/, "") + "/healthz");
 }
 function resolveTimeout(opts) {
   if (typeof opts.timeoutMs === "number") return clampTimerMs(opts.timeoutMs);
@@ -20405,29 +20450,30 @@ async function embedViaEndpoint(texts, opts = {}) {
   const base = resolveEmbedEndpoint(opts);
   if (!base) throw new Error("no embedding endpoint configured (set CODEINDEX_EMBED_ENDPOINT or pass opts.url)");
   const url = embedEndpointUrl(base);
+  const shown = maskUrl(url);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), resolveTimeout(opts));
   try {
-    const res = await fetch(url, {
+    const res = await fetchUrl(url, {
       method: "POST",
       headers: { "content-type": "application/json", ...opts.headers ?? {} },
       body: JSON.stringify({ texts: texts.map(capText) }),
       signal: controller.signal
     });
-    if (!res.ok) throw new Error(`embedding endpoint ${url} returned HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`embedding endpoint ${shown} returned HTTP ${res.status}`);
     const declared = Number(res.headers.get("content-length"));
     const max = opts.maxResponseBytes ?? MAX_RESPONSE_BYTES;
     if (Number.isFinite(declared) && declared > max) {
-      throw new Error(`embedding endpoint ${url} sent ${declared} bytes, past the ${max} accepted`);
+      throw new Error(`embedding endpoint ${shown} sent ${declared} bytes, past the ${max} accepted`);
     }
-    const raw = await readCapped(res, opts.maxResponseBytes ?? MAX_RESPONSE_BYTES, url);
+    const raw = await readCapped(res, opts.maxResponseBytes ?? MAX_RESPONSE_BYTES, shown);
     const data = JSON.parse(raw);
     const vectors = data.vectors;
     if (!Array.isArray(vectors) || !vectors.every((v) => Array.isArray(v) && v.every((x) => typeof x === "number" && Number.isFinite(x)))) {
-      throw new Error(`embedding endpoint ${url} returned a malformed { vectors } payload`);
+      throw new Error(`embedding endpoint ${shown} returned a malformed { vectors } payload`);
     }
     if (vectors.some((v) => v.length !== vectors[0].length)) {
-      throw new Error(`embedding endpoint ${url} returned vectors of different dimensions`);
+      throw new Error(`embedding endpoint ${shown} returned vectors of different dimensions`);
     }
     return vectors;
   } finally {
@@ -20438,7 +20484,7 @@ async function probeEndpoint(base, opts = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), resolveTimeout(opts));
   try {
-    const res = await fetch(healthzUrl(base), { signal: controller.signal, headers: opts.headers });
+    const res = await fetchUrl(healthzUrl(base), { signal: controller.signal, headers: opts.headers });
     return res.ok;
   } catch {
     return false;
@@ -20509,6 +20555,7 @@ var init_endpoint = __esm({
     init_util();
     init_encode();
     init_model();
+    init_url();
     init_embed();
     EMBED_IMAGE_VERSION = "1.0.3";
     ENDPOINT_MAX_TEXT_CHARS = 8192;
@@ -25452,7 +25499,7 @@ async function callTool(name2, args2, repo, progress, walkRepo = async (r) => ({
       embedVersion: EMBED_VERSION,
       mode,
       model: model ? { present: true, dir: modelDir, modelId: model.modelId, dim: model.dim, vocabSize: model.vocabSize } : modelError ? { present: true, dir: modelDir, error: modelError } : { present: false },
-      endpoint: endpoint ?? null
+      endpoint: endpoint ? maskUrl(endpoint) : null
     };
     if (endpoint) status.endpointReachable = await probeEndpoint(endpoint);
     return JSON.stringify(status, null, 2);
@@ -25813,6 +25860,7 @@ var init_mcp = __esm({
     init_preload();
     init_search();
     init_endpoint();
+    init_url();
     init_walk();
     init_watch();
     init_tools();
@@ -26861,6 +26909,7 @@ init_loader();
 
 // src/ast/grammars-pull.ts
 init_types();
+init_url();
 init_util();
 import { createHash as createHash2 } from "crypto";
 import { existsSync as existsSync6, mkdirSync, mkdtempSync, readFileSync as readFileSync8, renameSync, rmSync, writeFileSync } from "fs";
@@ -26876,8 +26925,8 @@ function resolveGrammarsPullTarget() {
   return { url: DEFAULT_GRAMMARS_URL, sha256Url: `${DEFAULT_GRAMMARS_URL}.sha256` };
 }
 async function fetchGrammarsTarball(url, expectedSha256, timeoutMs = GRAMMARS_DOWNLOAD_TIMEOUT_MS) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+  const res = await fetchUrl(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${maskUrl(url)}`);
   const buf = Buffer.from(await res.arrayBuffer());
   if (expectedSha256) {
     const got = createHash2("sha256").update(buf).digest("hex");
@@ -26891,11 +26940,11 @@ function asBuffer(u) {
   return Buffer.isBuffer(u) ? u : Buffer.from(u.buffer, u.byteOffset, u.byteLength);
 }
 async function fetchExpectedSha256(url, timeoutMs = GRAMMARS_CHECKSUM_TIMEOUT_MS) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+  const res = await fetchUrl(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${maskUrl(url)}`);
   const text = await res.text();
   const hex = (text.trim().split(/\s+/)[0] ?? "").toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error(`invalid sha256 sidecar at ${url}`);
+  if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error(`invalid sha256 sidecar at ${maskUrl(url)}`);
   return hex;
 }
 function cstr(block, start2, len) {
@@ -27049,7 +27098,7 @@ async function pullGrammars(cacheDir, opts = {}) {
 ` };
     }
   }
-  note(`codeindex: fetching grammars from ${target.url} \u2192 ${cacheDir}
+  note(`codeindex: fetching grammars from ${maskUrl(target.url)} \u2192 ${cacheDir}
 `);
   let bytes;
   try {
@@ -27721,6 +27770,7 @@ init_embed();
 init_persist();
 init_search();
 init_endpoint();
+init_url();
 init_util();
 init_lsp();
 init_tools();
@@ -29032,7 +29082,7 @@ ${HELP}`);
       if (endpoint) {
         let fused;
         try {
-          const cacheFile = existsSync13(join31(indexDirPath(flags2.repo, indexDir), "cache.json")) ? join31(indexDirPath(flags2.repo, indexDir), "embed-cache", `endpoint-${sha1(embedEndpointUrl(endpoint)).slice(0, 12)}.bin`) : void 0;
+          const cacheFile = existsSync13(join31(indexDirPath(flags2.repo, indexDir), "cache.json")) ? join31(indexDirPath(flags2.repo, indexDir), "embed-cache", `endpoint-${sha1(embedEndpointUrl(maskUrl(endpoint))).slice(0, 12)}.bin`) : void 0;
           const modelId = cacheFile ? await endpointModelId() : void 0;
           const previous = cacheFile ? readEmbeddingsFile(cacheFile) : void 0;
           const index = await buildEndpointIndex(scan2, { previous, modelId });
@@ -29041,7 +29091,7 @@ ${HELP}`);
           fused = explainSemantic(scan2, flags2.positional, index, { ...searchOpts, queryVec });
         } catch (e) {
           process.stderr.write(
-            `codeindex: embedding endpoint ${endpoint} unavailable (${e instanceof Error ? e.message : e}) \u2014 returning lexical results
+            `codeindex: embedding endpoint ${maskUrl(endpoint)} unavailable (${e instanceof Error ? e.message : e}) \u2014 returning lexical results
 `
           );
         }
@@ -29075,7 +29125,7 @@ ${HELP}`);
         embedVersion: EMBED_VERSION,
         mode,
         model: model ? { present: true, dir: modelDir, modelId: model.modelId, dim: model.dim, vocabSize: model.vocabSize } : modelError ? { present: true, dir: modelDir, error: modelError } : { present: false },
-        endpoint: endpoint ?? null
+        endpoint: endpoint ? maskUrl(endpoint) : null
       };
       if (endpoint) status.endpointReachable = await probeEndpoint(endpoint);
       emit(JSON.stringify(status, null, 2) + "\n", flags2.out);
@@ -29126,7 +29176,7 @@ ${HELP}`);
       const { url, sha256 } = resolveEmbedPullUrl();
       const destDir = process.env.CODEINDEX_EMBED_DIR ?? join31(flags2.repo, ".codeindex", "models");
       mkdirSync4(destDir, { recursive: true });
-      process.stderr.write(`codeindex: fetching model from ${url} \u2192 ${join31(destDir, "model.json")}
+      process.stderr.write(`codeindex: fetching model from ${maskUrl(url)} \u2192 ${join31(destDir, "model.json")}
 `);
       let body2;
       try {
@@ -29138,7 +29188,7 @@ ${HELP}`);
         return;
       }
       try {
-        parseEmbedModel(JSON.parse(body2), url);
+        parseEmbedModel(JSON.parse(body2), maskUrl(url));
       } catch (e) {
         process.stderr.write(
           `codeindex: pull failed \u2014 response is not a valid model.json (${errMessage(e)}) (nothing written)
@@ -29195,7 +29245,7 @@ ${HELP}`);
           of: EXTENDED_GRAMMARS.size,
           missing: [...EXTENDED_GRAMMARS].filter((k) => !extended.includes(k)).sort()
         },
-        url: target.url
+        url: maskUrl(target.url)
       };
       emit(JSON.stringify(status, null, 2) + "\n", flags2.out);
     } else if (sub === "pull") {

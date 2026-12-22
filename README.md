@@ -1244,6 +1244,11 @@ actually returned, from the same scoring pass: an answer carried by embedding
 neighbours alone is `weak`, never "No file matches", and
 `semanticOnlyResults` counts those rows.
 
+A user and password in `CODEINDEX_EMBED_ENDPOINT`, `CODEINDEX_EMBED_URL` or
+`CODEINDEX_GRAMMARS_URL` (`https://user:password@host`) are sent as an
+`Authorization: Basic` header. They, and every query value, read `***` wherever
+the URL is printed or written.
+
 To implement your own server, `CODEINDEX_EMBED_ENDPOINT` is the **base URL** and
 the client derives two routes:
 

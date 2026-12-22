@@ -49,6 +49,7 @@ import { readEmbeddingsFile } from "./embed/persist.js";
 import { INDEX_DIR } from "./preload.js";
 import { explainSemantic } from "./embed/search.js";
 import { resolveEmbedEndpoint, buildEndpointIndex, encodeQueryViaEndpoint, probeEndpoint, endpointModelId } from "./embed/endpoint.js";
+import { maskUrl } from "./url.js";
 import { walk, type WalkResult } from "./walk.js";
 import { watchRepo, type RepoWatch } from "./mcp/watch.js";
 import { toolsFor, OUTPUT_SCHEMAS, TOOL_META, profileNames, toolsInProfiles } from "./mcp/tools.js";
@@ -718,7 +719,7 @@ async function callTool(
         : modelError
           ? { present: true, dir: modelDir, error: modelError }
           : { present: false },
-      endpoint: endpoint ?? null,
+      endpoint: endpoint ? maskUrl(endpoint) : null,
     };
     if (endpoint) status.endpointReachable = await probeEndpoint(endpoint);
     return JSON.stringify(status, null, 2);
