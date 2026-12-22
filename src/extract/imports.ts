@@ -552,7 +552,7 @@ const PHP_USE_NAME = /^[A-Za-z_][\w\\]*$/;
 // directory: `__DIR__ . '/x.php'`, `dirname(__FILE__) . '/x.php'`, and
 // `dirname(__DIR__[, levels]) . '/x.php'` one or more levels up.
 //
-// What a string, a comment, a heredoc or the HTML around the code holds is
+// What a string, a shell command in backticks, a comment, a heredoc or the HTML around the code holds is
 // consumed by the alternatives before it, so a keyword is only ever read as
 // code: `"composer require " . 'x'` quotes the word. Each of them also ends at
 // the end of the file, which keeps an unclosed one linear.
@@ -560,6 +560,7 @@ const PHP_INCLUDE = new RegExp(
   [
     /'[^'\\]*(?:\\[^][^'\\]*)*(?:'|$)/,
     /"[^"\\]*(?:\\[^][^"\\]*)*(?:"|$)/,
+    /`[^`\\]*(?:\\[^][^`\\]*)*(?:`|$)/,
     /\/\*[^]*?(?:\*\/|$)/,
     /(?:\/\/|#(?!\[))[^\r\n?]*(?:\?(?!>)[^\r\n?]*)*/,
     /<<<[ \t]*(?<quote>['"]?)(?<tag>\w+)\k<quote>\r?\n[^]*?(?:\n[ \t]*\k<tag>\b|$)/,

@@ -223,9 +223,10 @@ describe("PHP import scan", () => {
       "#[Attr] require 'g.php';",
       "// ends here ?> require 'no5.php' <?php require 'h.php';",
       "$xml = '<?xml version=\"1.0\"?>'; require 'i.php';",
+      "$n = `grep -c ' \\` file.txt`; require 'j.php'; $m = `echo \"`; require 'k.php'; $l = `x => require 'no10.php'`;",
       "class A { function require($a = 'no6.php') {} } A::require('no7.php'); $require('no8.php'); my_include('no9.php');",
     ].join("\n");
-    expect(specs(".php", src)).toEqual(["./a.php", "./b.php", "./c.php", "./d.php", "./e.php", "./f.php", "./g.php", "./h.php", "./i.php"]);
+    expect(specs(".php", src)).toEqual(["./a.php", "./b.php", "./c.php", "./d.php", "./e.php", "./f.php", "./g.php", "./h.php", "./i.php", "./j.php", "./k.php"]);
   });
 
   it("expands group and comma uses, skips trait uses, captures directory-anchored includes", () => {
