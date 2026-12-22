@@ -59,7 +59,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Load-bearing for the workflow_run path. There, github.sha is the
           # commit that TRIGGERED the release — i.e. the one before the version
@@ -67,7 +67,7 @@ jobs:
           # trigger exists to replace. main's head is what we always want here.
           ref: main
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
 
       # The engine bundle, and the grammars that make the AST tier the page
       # exists to demonstrate. Without the grammars the playground still works
@@ -81,9 +81,9 @@ jobs:
           test -f site/playground/grammars/web-tree-sitter.wasm
           test -f site/playground/grammars/typescript.wasm
 
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
