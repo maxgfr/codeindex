@@ -60,7 +60,14 @@ async function vectorsOf(image) {
     const embed = async (texts) => {
       const r = await fetch(`${base}/embed`, { method: "POST", body: JSON.stringify({ texts }) });
       if (!r.ok) throw new Error(`${image}: /embed answered ${r.status} ${await r.text()}`);
-      return (await r.json()).vectors;
+      const { vectors } = await r.json();
+      // Nothing compared with nothing has moved: an image that answers less
+      // than it was asked is not the same as the other.
+      const isVector = (v) => Array.isArray(v) && v.length > 0 && v.every(Number.isFinite);
+      if (!Array.isArray(vectors) || vectors.length !== texts.length || !vectors.every(isVector)) {
+        throw new Error(`${image}: /embed did not answer one vector per text`);
+      }
+      return vectors;
     };
     const vectors = await embed(TEXTS);
     for (const text of TEXTS) vectors.push(...(await embed([text])));
