@@ -40,6 +40,24 @@ describe("git runs in the C locale", () => {
   });
 });
 
+describe("a git command that fails", () => {
+  it("is told to the caller that asks, by every reader that answers with nothing", () => {
+    const none = mkdtempSync(join(tmpdir(), "ci-git-none-"));
+    const told = (read: (onError: (error: string) => void) => Iterable<unknown>): string[] => {
+      const errors: string[] = [];
+      expect([...read((e) => errors.push(e))]).toEqual([]);
+      return errors;
+    };
+    expect(told((e) => untrackedFiles(none, e))).toEqual([expect.stringMatching(/^git ls-files failed: not a git repository/)]);
+    expect(told((e) => diffFiles(none, { staged: true }, e))).toHaveLength(1);
+    expect(told((e) => diffHunks(none, { staged: true }, e))).toHaveLength(1);
+    expect(told((e) => changedSince(none, "HEAD", e))).toHaveLength(2);
+    // Without one, as before.
+    expect(untrackedFiles(none)).toEqual([]);
+    expect(changedSince(none, "HEAD").size).toBe(0);
+  });
+});
+
 describe("a ref that looks like an option never reaches git as one", () => {
   it("changedSince answers nothing and writes nothing", () => {
     const dir = repoWithCommit();
@@ -172,7 +190,7 @@ describe("a repository's own git config cannot run a command", () => {
     git("config", "filter.lfs.process", "git-lfs filter-process");
     git("config", "filter.lfs.required", "true");
     git("config", "filter.mine.clean", "tr a-z A-Z");
-    const overrides = repoFilterOverrides(dir);
+    const overrides = repoFilterOverrides(dir)!;
     expect(overrides).toContain("filter.mine.clean=");
     expect(overrides.some((o) => o.startsWith("filter.lfs."))).toBe(false);
     // A driver named lfs that runs something else is the repository's command.

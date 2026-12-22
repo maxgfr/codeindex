@@ -152,7 +152,7 @@ export {
   gitChurn,
   changedSince,
 } from "./git.js";
-export type { DiffFile, DiffSpec, Hunk } from "./git.js";
+export type { DiffFile, DiffSpec, Hunk, OnGitError } from "./git.js";
 
 // Repo text search (ripgrep when available, pure-JS fallback otherwise).
 // grepRepoEx adds what the bare hit list cannot say: truncated, the matching

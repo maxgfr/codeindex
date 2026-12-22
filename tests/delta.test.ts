@@ -1,9 +1,9 @@
 // `delta` against real temporary git repositories: what a removal breaks, what
 // the diff side must ignore, and the CI gate.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { brokenImports, computeDelta, deltaFor, deltaOfDiff, emptyDelta, formatDeltaPanel, readDeltaDiff, RISK_WEIGHTS } from "../src/delta.js";
@@ -162,6 +162,40 @@ describe("delta: importers of a removed file", () => {
       expect(res.modules[0]!.impact).toEqual({ directFiles: 1, transitiveFiles: 1, modules: ["cli"] });
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+// Each git read of the diff failing alone, through a `git` that refuses one
+// subcommand and runs the real one for the rest.
+describe.skipIf(process.platform === "win32")("delta: a git command that fails", () => {
+  it.each([
+    ["ls-files", "--others", undefined],
+    ["diff", "--name-status", undefined],
+    ["diff", "--numstat", undefined],
+    ["diff", "--unified=0", undefined],
+    ["diff", "--name-status", { staged: true }],
+    ["config", "--get-regexp", undefined],
+  ])("is an error, not an empty answer (git %s %s)", (command, flag, opts) => {
+    const root = repo(HUB_REPO);
+    const bin = mkdtempSync(join(tmpdir(), "ci-delta-git-"));
+    const path = process.env.PATH;
+    try {
+      write(root, { "lib/hub.ts": "export const hub = () => 2;\n", "app/new.ts": "export const n = 1;\n" });
+      git(root, ["add", "lib/hub.ts"]);
+      expect(readDeltaDiff(root, opts)).not.toHaveProperty("error");
+      const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+      writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a; do\n  [ "$a" = "${flag}" ] && { echo "fatal: no such luck" >&2; exit 128; }\ndone\nexec "${real}" "$@"\n`);
+      chmodSync(join(bin, "git"), 0o755);
+      process.env.PATH = `${bin}${delimiter}${path}`;
+      expect(readDeltaDiff(root, opts)).toEqual({ error: `git ${command} failed: no such luck` });
+      const res = spawnSync(process.execPath, [CLI, "delta", "--repo", root, ...(opts ? ["--staged"] : [])], { encoding: "utf8" });
+      expect([res.status, res.stdout]).toEqual([2, ""]);
+      expect(res.stderr).toContain(`git ${command} failed: no such luck`);
+    } finally {
+      process.env.PATH = path;
+      rmSync(root, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
     }
   });
 });

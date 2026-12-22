@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { byStr } from "./sort.js";
-import { GIT_LOCALE, GIT_SAFE_CONFIG, sh } from "./util.js";
+import { GIT_LOCALE, GIT_SAFE_CONFIG, sh, type ShResult } from "./util.js";
 
 // The short HEAD commit of a working tree, when it is a git repo. Recorded in
 // the manifest so an index is pinned to an exact revision. Returns undefined
@@ -72,6 +72,24 @@ export interface DiffSpec {
 
 const gitArgs = (dir: string): string[] => ["-C", dir, ...GIT_CONFIG];
 
+/**
+ * Told why a git command failed, by the readers that otherwise answer as if it
+ * had found nothing: "nothing is untracked" and "could not look" are not the
+ * same review.
+ */
+export type OnGitError = (error: string) => void;
+
+function gitError(what: string, res: ShResult): string {
+  const why = res.missing
+    ? "git was not found on PATH"
+    : res.errorCode === "ENOBUFS"
+      ? "its output is too large"
+      : res.errorCode === "ETIMEDOUT"
+        ? "it timed out"
+        : firstLine(res.stderr) || res.errorCode || `exit status ${res.status}`;
+  return `git ${what} failed: ${why}`;
+}
+
 // A worktree diff compares a stat-dirty file through its clean filter, and a
 // filter is a COMMAND named in config. One the repository declares itself
 // (its .git/config, a worktree config, an included file) runs on a mere
@@ -90,13 +108,15 @@ const gitArgs = (dir: string): string[] => ["-C", dir, ...GIT_CONFIG];
 // the name being everything up to the last dot): parsed off `key value`
 // lines, a value holding `x.clean ` named a driver that does not exist, and
 // the real one ran. An older git without --show-scope (before 2.26) gets every
-// driver overridden but git-lfs's: failing closed.
+// driver overridden but git-lfs's: failing closed. So does a config that cannot
+// be listed: undefined, and the command that would run the filters is not run.
 // Exported for its test only.
-export function repoFilterOverrides(dir: string): string[] {
+export function repoFilterOverrides(dir: string, onError?: OnGitError): string[] | undefined {
   let res = sh("git", ["-C", dir, "config", "--show-scope", "--name-only", "--get-regexp", "^filter\\."]);
   const scoped = res.ok || res.status === 1; // 1: no filter configured at all
   if (!scoped) res = sh("git", ["-C", dir, "config", "--name-only", "--get-regexp", "^filter\\."]);
-  if (!res.ok) return [];
+  if (res.status === 1) return [];
+  if (!res.ok) return void onError?.(gitError("config", res));
   const drivers = new Set<string>();
   for (const line of res.stdout.split("\n")) {
     if (!line) continue;
@@ -136,7 +156,13 @@ function isStandardLfsDriver(dir: string): boolean {
 // submodule's worktree is not looked into (--ignore-submodules=dirty, passed by
 // each diff): git would run THAT repository's filters there, which the
 // overrides above do not list. Its commit moving is still a change.
-const worktreeGitArgs = (dir: string): string[] => [...gitArgs(dir), ...repoFilterOverrides(dir)];
+function worktreeDiff(dir: string, args: string[], onError: OnGitError | undefined): ShResult | undefined {
+  const overrides = repoFilterOverrides(dir, onError);
+  if (!overrides) return undefined;
+  const res = sh("git", [...gitArgs(dir), ...overrides, "diff", "--ignore-submodules=dirty", "--no-color", "--relative", ...args]);
+  if (!res.ok) onError?.(gitError("diff", res));
+  return res.ok ? res : undefined;
+}
 
 // A user-supplied ref that git would read as an OPTION: `--output=/tmp/x` as a
 // delta base or a changedSince ref made `git diff` write a file. No branch, tag
@@ -219,11 +245,11 @@ export function resolveBaseRef(
 // Changed files with statuses (rename-aware) plus per-file churn/binary info
 // from --numstat. Default spec compares the merge-base against the WORKTREE —
 // committed + staged + unstaged, "review my branch as it sits".
-export function diffFiles(dir: string, spec: DiffSpec): DiffFile[] {
+export function diffFiles(dir: string, spec: DiffSpec, onError?: OnGitError): DiffFile[] {
   const out: DiffFile[] = [];
   if (!diffable(spec)) return out;
-  const ns = sh("git", [...worktreeGitArgs(dir), "diff", "--ignore-submodules=dirty", "--no-color", "--relative", "-z", "-M", "--name-status", ...rangeArgs(spec)]);
-  if (ns.ok) {
+  const ns = worktreeDiff(dir, ["-z", "-M", "--name-status", ...rangeArgs(spec)], onError);
+  if (ns) {
     const toks = ns.stdout.split("\0");
     let i = 0;
     while (i < toks.length) {
@@ -244,8 +270,8 @@ export function diffFiles(dir: string, spec: DiffSpec): DiffFile[] {
   }
 
   const byPath = new Map(out.map((f) => [f.path, f]));
-  const num = sh("git", [...worktreeGitArgs(dir), "diff", "--ignore-submodules=dirty", "--no-color", "--relative", "-z", "-M", "--numstat", ...rangeArgs(spec)]);
-  if (num.ok) {
+  const num = ns && worktreeDiff(dir, ["-z", "-M", "--numstat", ...rangeArgs(spec)], onError);
+  if (num) {
     const toks = num.stdout.split("\0");
     let i = 0;
     while (i < toks.length) {
@@ -276,26 +302,12 @@ export function diffFiles(dir: string, spec: DiffSpec): DiffFile[] {
 // the one shape parsed below: explicit a/ b/ prefixes, no external diff
 // driver or textconv (their line numbers are not the file's), no inner
 // submodule diffs, and no merging of nearby hunks (diff.interHunkContext).
-export function diffHunks(dir: string, spec: DiffSpec): Map<string, Hunk[]> {
+export function diffHunks(dir: string, spec: DiffSpec, onError?: OnGitError): Map<string, Hunk[]> {
   const map = new Map<string, Hunk[]>();
   if (!diffable(spec)) return map;
-  const res = sh("git", [
-    ...worktreeGitArgs(dir),
-    "diff",
-    "--ignore-submodules=dirty",
-    "--no-color",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--submodule=short",
-    "--relative",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    "-M",
-    "--unified=0",
-    "--inter-hunk-context=0",
-    ...rangeArgs(spec),
-  ]);
-  if (!res.ok) return map;
+  const args = ["--no-ext-diff", "--no-textconv", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-M", "--unified=0", "--inter-hunk-context=0"];
+  const res = worktreeDiff(dir, [...args, ...rangeArgs(spec)], onError);
+  if (!res) return map;
   let current: Hunk[] | undefined;
   // Body lines of the hunk being read: the counts its @@ header declares. An
   // added line reading `++ b/x` shows up as `+++ b/x` — a file header to a
@@ -366,9 +378,12 @@ function cUnquote(quoted: string): string {
 }
 
 // Untracked (but not ignored) files — part of "the branch as it sits".
-export function untrackedFiles(dir: string): string[] {
+export function untrackedFiles(dir: string, onError?: OnGitError): string[] {
   const res = sh("git", [...gitArgs(dir), "ls-files", "--others", "--exclude-standard", "-z"]);
-  if (!res.ok) return [];
+  if (!res.ok) {
+    onError?.(gitError("ls-files", res));
+    return [];
+  }
   return res.stdout.split("\0").filter((p) => p.length > 0);
 }
 
@@ -601,12 +616,12 @@ function firstLine(text: string): string {
 }
 
 // Files changed since a ref (worktree vs ref) plus untracked files — "what did
-// I touch". Returns an empty set outside a git repo.
-export function changedSince(dir: string, ref: string): Set<string> {
+// I touch". Returns an empty set outside a git repo; `onError` is told so.
+export function changedSince(dir: string, ref: string, onError?: OnGitError): Set<string> {
   const out = new Set<string>();
   if (optionLike(ref)) return out;
-  const diff = sh("git", [...worktreeGitArgs(dir), "diff", "--ignore-submodules=dirty", "--no-color", "--relative", "-z", "--name-only", "--end-of-options", ref, "--"]);
-  if (diff.ok) for (const p of diff.stdout.split("\0")) if (p) out.add(p);
-  for (const p of untrackedFiles(dir)) out.add(p);
+  const diff = worktreeDiff(dir, ["-z", "--name-only", "--end-of-options", ref, "--"], onError);
+  if (diff) for (const p of diff.stdout.split("\0")) if (p) out.add(p);
+  for (const p of untrackedFiles(dir, onError)) out.add(p);
   return out;
 }

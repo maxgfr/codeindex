@@ -579,14 +579,19 @@ export function readDeltaDiff(repo: string, opts: DeltaOptions = {}): DeltaDiff 
 
   const keep = reviewFilter(repo, opts.indexDir);
   const spec: DiffSpec = opts.staged ? { staged: true } : { mergeBase: base.mergeBase };
-  const files = diffFiles(repo, spec).filter((f) => keep(f.path, true));
+  // A listing that fails is no empty listing: a review of what is left would
+  // say that nothing else changed.
+  let failed: string | undefined;
+  const onError = (error: string): void => void (failed ??= error);
+  const files = diffFiles(repo, spec, onError).filter((f) => keep(f.path, true));
   if (!opts.staged) {
     const known = new Set(files.map((f) => f.path));
-    for (const u of untrackedFiles(repo)) {
+    for (const u of untrackedFiles(repo, onError)) {
       if (!known.has(u) && keep(u, false)) files.push({ path: u, status: "added" });
     }
   }
-  return { base, files, hunks: files.length ? diffHunks(repo, spec) : new Map(), notes };
+  const hunks = files.length && failed === undefined ? diffHunks(repo, spec, onError) : new Map<string, Hunk[]>();
+  return failed !== undefined ? { error: failed } : { base, files, hunks, notes };
 }
 
 // A review with nothing in it, answered without an index.

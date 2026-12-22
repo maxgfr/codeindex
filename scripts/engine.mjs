@@ -1248,11 +1248,16 @@ function headCommit(dir) {
   const res = sh("git", ["-C", dir, "rev-parse", "HEAD"]);
   return res.ok ? res.stdout.trim().slice(0, COMMIT_CHARS) : void 0;
 }
-function repoFilterOverrides(dir) {
+function gitError(what, res) {
+  const why = res.missing ? "git was not found on PATH" : res.errorCode === "ENOBUFS" ? "its output is too large" : res.errorCode === "ETIMEDOUT" ? "it timed out" : firstLine(res.stderr) || res.errorCode || `exit status ${res.status}`;
+  return `git ${what} failed: ${why}`;
+}
+function repoFilterOverrides(dir, onError) {
   let res = sh("git", ["-C", dir, "config", "--show-scope", "--name-only", "--get-regexp", "^filter\\."]);
   const scoped = res.ok || res.status === 1;
   if (!scoped) res = sh("git", ["-C", dir, "config", "--name-only", "--get-regexp", "^filter\\."]);
-  if (!res.ok) return [];
+  if (res.status === 1) return [];
+  if (!res.ok) return void onError?.(gitError("config", res));
   const drivers = /* @__PURE__ */ new Set();
   for (const line2 of res.stdout.split("\n")) {
     if (!line2) continue;
@@ -1274,6 +1279,13 @@ function isStandardLfsDriver(dir) {
     if (LFS_STANDARD[variable] !== value) return false;
   }
   return true;
+}
+function worktreeDiff(dir, args2, onError) {
+  const overrides = repoFilterOverrides(dir, onError);
+  if (!overrides) return void 0;
+  const res = sh("git", [...gitArgs(dir), ...overrides, "diff", "--ignore-submodules=dirty", "--no-color", "--relative", ...args2]);
+  if (!res.ok) onError?.(gitError("diff", res));
+  return res.ok ? res : void 0;
 }
 function emptyTreeId(dir) {
   const res = sh("git", [...gitArgs(dir), "hash-object", "-t", "tree", "--stdin"], { input: "" });
@@ -1319,11 +1331,11 @@ function resolveBaseRef(dir, base) {
   if (!empty) return { error: "cannot resolve HEAD, nor the empty tree" };
   return { ref: NO_COMMITS_REF, mergeBase: empty, note: "no commits yet \u2014 every file is reviewed as added" };
 }
-function diffFiles(dir, spec) {
+function diffFiles(dir, spec, onError) {
   const out2 = [];
   if (!diffable(spec)) return out2;
-  const ns = sh("git", [...worktreeGitArgs(dir), "diff", "--ignore-submodules=dirty", "--no-color", "--relative", "-z", "-M", "--name-status", ...rangeArgs(spec)]);
-  if (ns.ok) {
+  const ns = worktreeDiff(dir, ["-z", "-M", "--name-status", ...rangeArgs(spec)], onError);
+  if (ns) {
     const toks = ns.stdout.split("\0");
     let i2 = 0;
     while (i2 < toks.length) {
@@ -1343,8 +1355,8 @@ function diffFiles(dir, spec) {
     }
   }
   const byPath = new Map(out2.map((f) => [f.path, f]));
-  const num2 = sh("git", [...worktreeGitArgs(dir), "diff", "--ignore-submodules=dirty", "--no-color", "--relative", "-z", "-M", "--numstat", ...rangeArgs(spec)]);
-  if (num2.ok) {
+  const num2 = ns && worktreeDiff(dir, ["-z", "-M", "--numstat", ...rangeArgs(spec)], onError);
+  if (num2) {
     const toks = num2.stdout.split("\0");
     let i2 = 0;
     while (i2 < toks.length) {
@@ -1368,26 +1380,12 @@ function diffFiles(dir, spec) {
   }
   return out2;
 }
-function diffHunks(dir, spec) {
+function diffHunks(dir, spec, onError) {
   const map = /* @__PURE__ */ new Map();
   if (!diffable(spec)) return map;
-  const res = sh("git", [
-    ...worktreeGitArgs(dir),
-    "diff",
-    "--ignore-submodules=dirty",
-    "--no-color",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--submodule=short",
-    "--relative",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    "-M",
-    "--unified=0",
-    "--inter-hunk-context=0",
-    ...rangeArgs(spec)
-  ]);
-  if (!res.ok) return map;
+  const args2 = ["--no-ext-diff", "--no-textconv", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-M", "--unified=0", "--inter-hunk-context=0"];
+  const res = worktreeDiff(dir, [...args2, ...rangeArgs(spec)], onError);
+  if (!res) return map;
   let current;
   let body2 = 0;
   for (const line2 of res.stdout.split("\n")) {
@@ -1441,9 +1439,12 @@ function cUnquote(quoted) {
   }
   return Buffer.from(out2).toString("utf8");
 }
-function untrackedFiles(dir) {
+function untrackedFiles(dir, onError) {
   const res = sh("git", [...gitArgs(dir), "ls-files", "--others", "--exclude-standard", "-z"]);
-  if (!res.ok) return [];
+  if (!res.ok) {
+    onError?.(gitError("ls-files", res));
+    return [];
+  }
   return res.stdout.split("\0").filter((p) => p.length > 0);
 }
 function readHistory(dir, since) {
@@ -1570,17 +1571,17 @@ function historyStatus(res) {
 function firstLine(text) {
   return text.trim().split("\n")[0].replace(/^fatal: /, "").trim();
 }
-function changedSince(dir, ref2) {
+function changedSince(dir, ref2, onError) {
   const out2 = /* @__PURE__ */ new Set();
   if (optionLike(ref2)) return out2;
-  const diff = sh("git", [...worktreeGitArgs(dir), "diff", "--ignore-submodules=dirty", "--no-color", "--relative", "-z", "--name-only", "--end-of-options", ref2, "--"]);
-  if (diff.ok) {
+  const diff = worktreeDiff(dir, ["-z", "--name-only", "--end-of-options", ref2, "--"], onError);
+  if (diff) {
     for (const p of diff.stdout.split("\0")) if (p) out2.add(p);
   }
-  for (const p of untrackedFiles(dir)) out2.add(p);
+  for (const p of untrackedFiles(dir, onError)) out2.add(p);
   return out2;
 }
-var COMMIT_CHARS, GIT_CONFIG, gitArgs, LFS_STANDARD, worktreeGitArgs, optionLike, rangeArgs, diffable, NO_COMMITS_REF, C_ESCAPES, LOG_MAX_BYTES, SINCE_DATE, LOG_MEMO, LOG_MEMO_MAX;
+var COMMIT_CHARS, GIT_CONFIG, gitArgs, LFS_STANDARD, optionLike, rangeArgs, diffable, NO_COMMITS_REF, C_ESCAPES, LOG_MAX_BYTES, SINCE_DATE, LOG_MEMO, LOG_MEMO_MAX;
 var init_git = __esm({
   "src/git.ts"() {
     "use strict";
@@ -1612,7 +1613,6 @@ var init_git = __esm({
       process: "git-lfs filter-process",
       required: "true"
     };
-    worktreeGitArgs = (dir) => [...gitArgs(dir), ...repoFilterOverrides(dir)];
     optionLike = (ref2) => ref2.startsWith("-");
     rangeArgs = (spec) => spec.staged ? ["--cached"] : ["--end-of-options", spec.mergeBase];
     diffable = (spec) => spec.staged === true || typeof spec.mergeBase === "string" && !optionLike(spec.mergeBase);
@@ -23093,14 +23093,17 @@ function readDeltaDiff(repo, opts = {}) {
   }
   const keep = reviewFilter(repo, opts.indexDir);
   const spec = opts.staged ? { staged: true } : { mergeBase: base.mergeBase };
-  const files = diffFiles(repo, spec).filter((f) => keep(f.path, true));
+  let failed2;
+  const onError = (error) => void (failed2 ??= error);
+  const files = diffFiles(repo, spec, onError).filter((f) => keep(f.path, true));
   if (!opts.staged) {
     const known = new Set(files.map((f) => f.path));
-    for (const u of untrackedFiles(repo)) {
+    for (const u of untrackedFiles(repo, onError)) {
       if (!known.has(u) && keep(u, false)) files.push({ path: u, status: "added" });
     }
   }
-  return { base, files, hunks: files.length ? diffHunks(repo, spec) : /* @__PURE__ */ new Map(), notes };
+  const hunks = files.length && failed2 === void 0 ? diffHunks(repo, spec, onError) : /* @__PURE__ */ new Map();
+  return failed2 !== void 0 ? { error: failed2 } : { base, files, hunks, notes };
 }
 function emptyDelta(diff, depth = DEFAULT_DELTA_DEPTH) {
   return { base: diff.base, depth, changes: [], modules: [], dangling: [], broken: [], deleted: [], unindexed: [], notes: diff.notes };
