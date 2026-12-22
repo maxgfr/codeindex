@@ -551,11 +551,25 @@ const PHP_USE_NAME = /^[A-Za-z_][\w\\]*$/;
 // `require 'x.php'`, and the file-relative forms anchored on the file's own
 // directory: `__DIR__ . '/x.php'`, `dirname(__FILE__) . '/x.php'`, and
 // `dirname(__DIR__[, levels]) . '/x.php'` one or more levels up.
-// The keyword stands where an expression starts. Inside a string it is a word
-// (`'require', 'x'`, `"composer require " . 'x'`), and what followed its quote
-// used to be read as a path, across lines; in a comment it is prose.
-const PHP_INCLUDE =
-  /(?=require|include)(?<=(?:^|[;{}()=,!@&|?:[.+]|=>|\*\/|\b(?:return|yield|from|throw|and|or|xor|else|do|echo|print|php))\s*)(?:require|include)(?:_once)?\s*\(?\s*(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?['"](?<path>[^'"\r\n]+)['"]/gm;
+//
+// What a string, a comment, a heredoc or the HTML around the code holds is
+// consumed by the alternatives before it, so a keyword is only ever read as
+// code: `"composer require " . 'x'` quotes the word. Each of them also ends at
+// the end of the file, which keeps an unclosed one linear.
+const PHP_INCLUDE = new RegExp(
+  [
+    /'[^'\\]*(?:\\[^][^'\\]*)*(?:'|$)/,
+    /"[^"\\]*(?:\\[^][^"\\]*)*(?:"|$)/,
+    /\/\*[^]*?(?:\*\/|$)/,
+    /(?:\/\/|#(?!\[))[^\r\n?]*(?:\?(?!>)[^\r\n?]*)*/,
+    /<<<[ \t]*(?<quote>['"]?)(?<tag>\w+)\k<quote>\r?\n[^]*?(?:\n[ \t]*\k<tag>\b|$)/,
+    /\?>[^]*?(?:<\?(?!xml)|$)/,
+    /(?<!(?:[\w$\\]|->\s*|::\s*|\bfunction\s+))(?:require|include)(?:_once)?\s*(?:\(\s*)?(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?['"](?<path>[^'"\r\n]+)['"]/,
+  ]
+    .map((r) => r.source)
+    .join("|"),
+  "gi",
+);
 
 // The joined module path of `from X import name`: `.` + `cli` → `.cli`,
 // `flask` + `json` → `flask.json`.
@@ -736,9 +750,10 @@ export function extractImports(ext: string, content: string): RawRef[] {
         if (PHP_USE_NAME.test(name)) hard(name);
       }
     }
-    PHP_INCLUDE.lastIndex = 0;
+    PHP_INCLUDE.lastIndex = Math.max(0, content.indexOf("<?"));
     while ((m = PHP_INCLUDE.exec(content))) {
       const { here, up, levels, path } = m.groups!;
+      if (path === undefined) continue;
       if (here) hard(relSpec(path!.replace(/^\/+/, "")));
       else if (up) hard("../".repeat(Number(levels ?? 1)) + path!.replace(/^\/+/, ""));
       else hard(relSpec(path!));
