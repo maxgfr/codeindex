@@ -361,16 +361,21 @@ function verifyEdit(
     // target's own first or last line goes with it, unless the new text has it.
     if (target) {
       const id = (s: CodeSymbol): string => `${s.kind} ${qualified(s)}`;
-      const written = new Set(after.symbols.filter((s) => s.line >= a && s.line <= newEnd).map(id));
-      const dropped = before.symbols.filter(
-        (s) =>
-          (s.line === a || s.line === oldEnd) &&
-          !REFERENCE_KINDS.has(s.kind) &&
-          s.parent !== target.name &&
-          qualified(s) !== qualified(target) &&
-          !qualified(s).startsWith(`${qualified(target)}/`) &&
-          !written.has(id(s)),
-      );
+      const kept = new Map<string, number>();
+      for (const s of after.symbols) if (s.line >= a && s.line <= newEnd) kept.set(id(s), (kept.get(id(s)) ?? 0) + 1);
+      // Overloads share a name, so declarations are counted. The target is one of
+      // them, and has its own warning below when it is no longer declared.
+      if (!kept.has(id(target))) kept.set(id(target), 1);
+      // A part of the target is what it is the parent of; the members of a class
+      // are not parts of its constructor, which has the same name.
+      const isPart = (s: CodeSymbol): boolean =>
+        (s.parent === target.name && target.parent !== target.name) || qualified(s).startsWith(`${qualified(target)}/`);
+      const dropped = before.symbols.filter((s) => {
+        if ((s.line !== a && s.line !== oldEnd) || REFERENCE_KINDS.has(s.kind) || isPart(s)) return false;
+        const left = kept.get(id(s)) ?? 0;
+        kept.set(id(s), left - 1);
+        return left <= 0;
+      });
       if (dropped.length) warnings.push(`lines ${a}-${oldEnd} also declared ${dropped.map((s) => `${qualified(s)} (${s.kind})`).join(", ")}, which the new text does not`);
     }
     if (target && !after.symbols.some((s) => s.line >= a && s.line <= newEnd && s.name === target.name && qualified(s) === qualified(target))) {

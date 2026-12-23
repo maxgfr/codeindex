@@ -244,6 +244,28 @@ describe("post-edit verification", () => {
     expect(replaceSymbolBody(scanRepo(root), "first", body).warnings).toEqual(["lines 1-1 also declared second (function), which the new text does not"]);
   });
 
+  it.each([
+    ["Foo.java", "class Foo {\n  Foo() {} void bar() {}\n}\n", "  Foo() { init(); }"],
+    ["Foo.cs", "class Foo {\n  public Foo() {} public void bar() {}\n}\n", "  public Foo() { init(); }"],
+    ["foo.cpp", "class Foo {\n  Foo() {} void bar() {}\n};\n", "  Foo() { init(); }"],
+  ])("counts the members beside a constructor named like its class (%s)", (file, src, body) => {
+    const root = repo({ [file]: src });
+    expect(() => replaceSymbolBody(scanRepo(root), "Foo/Foo", body, file, { strict: true })).toThrow(/nothing written: lines 2-2 also declared Foo\/bar \(/);
+    expect(read(root, file)).toBe(src);
+    replaceSymbolBody(scanRepo(root), "Foo/Foo", `${body} void bar() {}`, file, { strict: true });
+    expect(read(root, file)).toContain("init(); } void bar() {}");
+  });
+
+  it("counts an overload that begins where the target ends", () => {
+    const src = "class Foo {\n  void go() {\n  } void go(int n) {}\n}\n";
+    const root = repo({ "Foo.java": src });
+    const edit = (body: string) => replaceSymbolBody(scanRepo(root), "Foo/go", body, "Foo.java", { line: 2, strict: true });
+    expect(() => edit("  void go() { run(); }")).toThrow(/lines 2-3 also declared Foo\/go \(method\)/);
+    expect(read(root, "Foo.java")).toBe(src);
+    edit("  void go() { run(); } void go(int n) {}");
+    expect(read(root, "Foo.java")).toContain("run(); } void go(int n) {}");
+  });
+
   it("reports new syntax errors, but not ones the file already had", () => {
     const src = "export function a(): number {\n  return 1;\n}\n\nexport function b(): number {\n  return 2;\n}\n";
     const root = repo({ "x.ts": src });
