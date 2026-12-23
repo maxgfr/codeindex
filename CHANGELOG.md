@@ -2,6 +2,39 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.32.7](https://github.com/maxgfr/codeindex/compare/v2.32.6...v2.32.7) (2026-12-23)
+
+### Bug Fixes
+
+* **ast:** cut a C# alias target at its first type argument in one pass ([7dd8f41](https://github.com/maxgfr/codeindex/commit/7dd8f413cf8a547454dcf5744051796bb386fa75))
+* **bind:** do not read a very long C# alias again at each call ([4efec91](https://github.com/maxgfr/codeindex/commit/4efec91c5cbdb80b15e1190336999a7fcf5c388c))
+* **bind:** resolve C# aliases under a long namespace in linear time ([c5a257a](https://github.com/maxgfr/codeindex/commit/c5a257ab96f3a7abf4330d3d093791928e55bb54))
+* **bind:** tell two C# classes of one name apart by the namespace written ([37a5189](https://github.com/maxgfr/codeindex/commit/37a518956438d869606578ec570beab8695e4ca2))
+* **calls:** bind a C# call by the type it names, never by its name alone ([d427580](https://github.com/maxgfr/codeindex/commit/d427580ba9a9631684b5854bb2ac4dd98cff44c3))
+* **calls:** bind a C# using alias to the class of its own namespace ([f1838d6](https://github.com/maxgfr/codeindex/commit/f1838d66b0f086ba4e95f9430e55085440b1c72a))
+* **calls:** give C# members, casts and variables one rule ([6ee531a](https://github.com/maxgfr/codeindex/commit/6ee531a31263a19de1a552dda8be0bad33954dcb))
+* **cli:** never write an index file through a link ([f6d082a](https://github.com/maxgfr/codeindex/commit/f6d082ad2747adc7eee5e5240d7b72e29cf17f47))
+* **csharp:** index the declarations of a file its grammar cannot fully parse ([6959ea0](https://github.com/maxgfr/codeindex/commit/6959ea0683cad8cec3a9d670fa1a1525a0110fef))
+* **delta:** report a git command that fails instead of an empty answer ([8bc5196](https://github.com/maxgfr/codeindex/commit/8bc51967ea0d2e3030d3ab5f753ef3fd22f1ce92))
+* **edit:** report the members beside a replaced constructor ([d2faf45](https://github.com/maxgfr/codeindex/commit/d2faf45b504f57de96527bd13d38331f10d1d73d))
+* **edit:** say which other declaration the replaced lines held ([40b8f2d](https://github.com/maxgfr/codeindex/commit/40b8f2d49b6a44d862099e0fad29ca3946b9c7f3))
+* **embed:** fail the image comparison when a text gets no vector ([996e404](https://github.com/maxgfr/codeindex/commit/996e404b3fa32eec717b596cf1403d44bc6c9253))
+* **embed:** keep the credentials of a configured URL out of every output ([8659609](https://github.com/maxgfr/codeindex/commit/8659609ffd5b055d2794392ea2cb226d19017266))
+* **embed:** update the vulnerable dependencies of the embedding image ([01d0483](https://github.com/maxgfr/codeindex/commit/01d0483b611af2356db1a9454ec814b7fcaee9e2))
+* hide the credentials of a URL written without a scheme ([2b41439](https://github.com/maxgfr/codeindex/commit/2b41439863bd9f510ec4c1611ce3a1fc05278fb1))
+* **imports:** read past a PHP heredoc that holds nothing ([0920ea9](https://github.com/maxgfr/codeindex/commit/0920ea99d4614dfd1d61e1982d6c900dc912a0f0))
+* **imports:** read past a PHP shell command holding an odd quote ([fde374a](https://github.com/maxgfr/codeindex/commit/fde374a09674697e8d81df628536b0494297122e))
+* **imports:** read PHP's require wherever it is code, never in a string ([edd90ff](https://github.com/maxgfr/codeindex/commit/edd90ffff2bec66e5c8ec95f61dde88623bf3a3f))
+* **index:** compare --repo and --out by their real paths ([376e778](https://github.com/maxgfr/codeindex/commit/376e7780d70178c9d629d2cf7af64d3263d3a21c))
+* **index:** keep an index fresh when a document links to the index itself ([f89ead6](https://github.com/maxgfr/codeindex/commit/f89ead6fe7187c69d1de852cf839806c37f54a08))
+* **index:** notice that the last file of a language was deleted ([ca2bf1d](https://github.com/maxgfr/codeindex/commit/ca2bf1df78af29b0d9720153e1a3034e984b8b03))
+* **index:** notice when a linked file outside the index appears or goes ([15a7cae](https://github.com/maxgfr/codeindex/commit/15a7caedc421fb0feaf1bda8736f492eeac92b51))
+* **index:** place a percent-encoded link before asking the disk about it ([8f4ed7e](https://github.com/maxgfr/codeindex/commit/8f4ed7e5b7ed538323a53ae2ae866f5f327f34ee))
+* **index:** refuse an index file that links out of the repository ([22c291e](https://github.com/maxgfr/codeindex/commit/22c291e3eec485bbff780d569676972a60ead3fe))
+* **index:** resolve a linked path without a call per segment ([979279e](https://github.com/maxgfr/codeindex/commit/979279e3a443fd15096c46842e2209ecffd56dba))
+* **scan:** count none of the index's own files under --max-files ([4c6e82f](https://github.com/maxgfr/codeindex/commit/4c6e82ff977480667bc852f7fb9b37cefd14c515))
+* **walk:** skip a file for what it is before its size ([e4d890c](https://github.com/maxgfr/codeindex/commit/e4d890ca732fec29ad94e43edf6a9d13c934affa))
+
 ## [2.32.6](https://github.com/maxgfr/codeindex/compare/v2.32.5...v2.32.6) (2026-12-22)
 
 ### Bug Fixes

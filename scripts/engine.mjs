@@ -19,7 +19,7 @@ var ENGINE_VERSION, SCHEMA_VERSION, EXTRACTOR_VERSION, UNNAMED_RECEIVER;
 var init_types = __esm({
   "src/types.ts"() {
     "use strict";
-    ENGINE_VERSION = "2.32.6";
+    ENGINE_VERSION = "2.32.7";
     SCHEMA_VERSION = 5;
     EXTRACTOR_VERSION = 30;
     UNNAMED_RECEIVER = "?";
