@@ -36,7 +36,7 @@ export interface CodeInfo {
   idents?: string[]; // distinctive identifiers referenced (AST path) — feeds `use` edges
   // Call-site callee names (+ immediate receiver for qualified calls) — feeds
   // call edges and receiver-gated sink catalogs.
-  calls?: { name: string; line: number; receiver?: string }[];
+  calls?: { name: string; line: number; receiver?: string; receiverIs?: "new" | "value"; within?: string }[];
   importedNames?: string[]; // JS/TS named-import bindings (AST path) — feeds the call gate
   importAliases?: ImportAlias[]; // renaming import bindings (AST path) — feed the call binder
   // Prose vocabulary — comment and short-string-literal words, subtokenized,
@@ -121,8 +121,8 @@ export function collectCallsRegex(
   symbols: Pick<CodeSymbol, "name" | "line">[] = [],
   maxCalls: number = DEFAULT_MAX_CALLS,
   ext = "",
-): { name: string; line: number; receiver?: string }[] {
-  const out = new Map<string, { name: string; line: number; receiver?: string }>();
+): { name: string; line: number; receiver?: string; within?: string }[] {
+  const out = new Map<string, { name: string; line: number; receiver?: string; within?: string }>();
   const ownDefLines = new Set(symbols.map((s) => `${s.name} ${s.line}`));
   const lines = content.split("\n");
   // The receiver may be followed by `?` or `!` before its dot (`a?.b()`,
@@ -164,7 +164,14 @@ export function collectCallsRegex(
       let receiver =
         m[1] ?? (line.slice(0, nameAt).endsWith("super().") ? "super" : afterUnnamedReceiver(line, nameAt) ? UNNAMED_RECEIVER : undefined);
       // C#'s `new Outer.Inner()` builds an Inner, as the AST tier records it.
-      if (ext === ".cs" && m[1] !== undefined && /\bnew\s+[\w.]+$/.test(line.slice(Math.max(0, nameAt - 200), nameAt))) receiver = undefined;
+      let within: string | undefined;
+      if (ext === ".cs" && m[1] !== undefined) {
+        within = csharpWithinBefore(line, line.lastIndexOf(m[1], nameAt - 1));
+        if (/\bnew\s+[\w.:]+$/.test(line.slice(Math.max(0, nameAt - 200), nameAt))) {
+          within = within === undefined ? m[1] : `${within}.${m[1]}`;
+          receiver = undefined;
+        }
+      }
       const key = `${name} ${i + 1}`;
       if (ownDefLines.has(key) && !introducerCaught.has(key)) {
         if (!fallbackExcluded.has(key)) {
@@ -173,11 +180,38 @@ export function collectCallsRegex(
         }
       }
       // Keyed with the receiver too, as the AST tier keys it: `a.f(b.f())` is two calls.
-      const site = `${key} ${receiver ?? ""}`;
-      if (!out.has(site)) out.set(site, receiver ? { name, line: i + 1, receiver } : { name, line: i + 1 });
+      const site = `${key} ${receiver ?? ""} ${within ?? ""}`;
+      if (!out.has(site)) out.set(site, { name, line: i + 1, ...(receiver ? { receiver } : {}), ...(within ? { within } : {}) });
     }
   }
   return capCallSites([...out.values()], maxCalls);
+}
+
+// The namespace the C# name starting at `at` is written after (`A.B` before
+// `Log.Write()`), read back from it over 200 characters at most, as the AST
+// tier records it. undefined for a bare name and for a member of a value: of a
+// call's result, or of a path that starts in lower case.
+function csharpWithinBefore(line: string, at: number): string | undefined {
+  const min = Math.max(0, at - 200);
+  const blank = (i: number): number => {
+    while (i > min && /\s/.test(line[i - 1]!)) i--;
+    return i;
+  };
+  const segs: string[] = [];
+  for (let i = blank(at); i > min; i = blank(i)) {
+    const colons = line.startsWith("::", i - 2);
+    if (line[i - 1] !== "." && !colons) break;
+    const sep = colons ? "::" : ".";
+    if (segs.length) segs.unshift(sep);
+    const end = blank(i - sep.length);
+    let start = end;
+    while (start > min && /\w/.test(line[start - 1]!)) start--;
+    if (start === end || (start === min && min > 0)) return undefined;
+    segs.unshift(line.slice(start, end));
+    i = start;
+  }
+  const within = segs.join("");
+  return within === "global" || !/^(?:[A-Z]|\w+::)/.test(within) ? undefined : within;
 }
 
 // Whether the callee name starting at `at` is a member of something the call

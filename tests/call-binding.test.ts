@@ -1232,6 +1232,71 @@ describe("a call on a type the repo does not declare", () => {
     });
   });
 
+  describe("C#: two classes of one name", () => {
+    const logger = (ns: string, more = ""): string => `namespace ${ns} { public class Logger { public static void WriteLog() {} ${more} } }\n`;
+    const src = { "src/A.cs": logger("A"), "test/B.cs": logger("B") };
+    const body = (head: string, base: string, ...lines: string[]): string => `${head}\nnamespace App.Tests { class Sub${base} { void Run(dynamic x) {\n${lines.join("\n")}\n} } }\n`;
+
+    it("a name written after its namespace is that one's", () => {
+      const lines = ["A.Logger.WriteLog();", "new A.Logger().WriteLog();", "((A.Logger)x).WriteLog();", "global::A.Logger.WriteLog();", "N.Logger.WriteLog();", "N::Logger.WriteLog();"];
+      const want = ["3 src/A.cs Logger.WriteLog", "4 src/A.cs .Logger", ...[4, 5, 6, 7, 8].map((n) => `${n} src/A.cs Logger.WriteLog`)];
+      expect(calls({ ...src, "test/T.cs": body("using N = A;", "", ...lines) })).toEqual(want);
+      expect(calls({ ...src, "test/T.cs": body("using A; using N = A;", "", ...lines) })).toEqual(want);
+      // Relative to a namespace around the file, and beside a B.Logger of its own.
+      expect(calls({ "src/A.cs": logger("App.Logs"), "test/B.cs": logger("B"), "test/T.cs": body("", "", "Logs.Logger.WriteLog();") })).toEqual(["3 src/A.cs Logger.WriteLog"]);
+      expect(calls({ "src/A.cs": logger("A"), "test/T.cs": `namespace B { class T { void Run() {\nA.Logger.WriteLog();\n} } }\n${logger("B").replace("namespace B", "").replace(/^ \{ |\} *\n$/g, "")}` })).toEqual([
+        "2 src/A.cs Logger.WriteLog",
+      ]);
+    });
+
+    it("one of a namespace outside the repo, or that the repo does not show there, is neither", () => {
+      const lines = ["Vendor.Logger.WriteLog();", "new Vendor.Logger().WriteLog();", "((Vendor.Logger)x).WriteLog();", "A.Missing.Logger.WriteLog();"];
+      expect(calls({ ...src, "test/T.cs": body("using Vendor;\nusing A;", "", ...lines) })).toEqual([]);
+      expect(calls({ ...src, "test/T.cs": body("", "", "new Vendor.Logger();", "System.Logger.WriteLog();") })).toEqual([]);
+    });
+
+    it("a property that shares a namespace's name is still a value", () => {
+      const host = { "src/Host.cs": "namespace App { public class Host { public object A { get; } public object Services { get; } } }\n" };
+      // As before: nothing says which Logger the value is, the nearest is inferred.
+      expect(calls({ ...src, ...host, "test/T.cs": body("", "", "A.Logger.WriteLog();", "Services.Logger.WriteLog();", "x.A.Logger.WriteLog();", "App.Host.Logger.WriteLog();") })).toEqual([3, 4, 5, 6].map((n) => `${n} test/B.cs Logger.WriteLog`));
+    });
+
+    it.each([
+      ["an alias", "using Log = A.Logger;", " : Log"],
+      ["a qualified name", "", " : A.Logger"],
+      ["a qualified name and arguments", "", "(int n) : A.Logger(n)"],
+    ])("a class deriving from %s inherits from that one", (_, head, base) => {
+      const lines = ["base.WriteLog();", "WriteLog();", "this.WriteLog();", "new Sub().WriteLog();", "Sub.WriteLog();", "sub.WriteLog();"];
+      expect(calls({ ...src, "test/T.cs": body(head, base, ...lines) })).toEqual(["6 test/T.cs .Sub", ...[3, 4, 5, 6, 7, 8].map((n) => `${n} src/A.cs Logger.WriteLog`)].sort());
+      // From another file, through a class deriving from it.
+      const sub = { "src/Sub.cs": body(head, base).replace("class Sub", "public class Sub") };
+      expect(calls({ ...src, ...sub, "test/T.cs": "namespace App.Tests { class T : Sub { void Run() {\nWriteLog();\nbase.WriteLog();\n} } }\n" })).toEqual([2, 3].map((n) => `${n} src/A.cs Logger.WriteLog`));
+    });
+
+    it("a class deriving from a type outside the repo inherits from neither", () => {
+      const lines = ["base.WriteLog();", "WriteLog();", "this.WriteLog();", "Sub.WriteLog();"];
+      for (const [head, base] of [["using Log = Vendor.Logger;", " : Log"], ["", " : Vendor.Logger"]] as const)
+        expect(calls({ ...src, "test/T.cs": body(head, base, ...lines) })).toEqual([]);
+    });
+
+    it("the hierarchy agrees", () => {
+      withRepo({ ...src, "test/T.cs": "namespace App.Tests { class S1 : A.Logger {} class S2 : B.Logger {} class S3 : Vendor.Logger {} }\n" }, (dir) => {
+        const local = scanRepo(dir);
+        const to = Object.fromEntries([...buildTypeHierarchy(local, importPairsFor(local)).values()].map((e) => [e.name, e.extends.map((b) => b.file ?? "?")]));
+        expect(to).toMatchObject({ S1: ["src/A.cs"], S2: ["test/B.cs"] });
+        expect(to.S3 ?? []).not.toContain("src/A.cs");
+        expect(to.S3 ?? []).not.toContain("test/B.cs");
+      });
+    });
+
+    it("regex tier: a name written after its namespace is that one's", () => {
+      const lines = ["A.Logger.WriteLog();", "global::A.Logger.WriteLog();", "new A.Logger();", "x.A.Logger.WriteLog();", "Vendor.Logger.WriteLog();", "Make().A.Logger.WriteLog();"];
+      const block = (ns: string): string => `namespace ${ns}\n{\n    public class Logger\n    {\n        public static void WriteLog() { }\n    }\n}\n`;
+      const at = regexCalls({ "src/A.cs": block("A"), "test/B.cs": block("B"), "test/T.cs": body("using Vendor;", "", ...lines) });
+      expect(at).toEqual(["3 src/A.cs WriteLog", "4 src/A.cs WriteLog", "5 src/A.cs Logger", "6 test/B.cs WriteLog", "8 test/B.cs WriteLog"]);
+    });
+  });
+
   it("C#: a type written after its namespace is that type", () => {
     const src = {
       "src/Ext.cs": "namespace App { public static class Ext { public static bool Exists(this Repo r, string s) => true; } }\n",

@@ -13,21 +13,23 @@
 // each is documented with which.
 import type { RawRelation } from "../types.js";
 import type { TSNode, TypeCalls } from "./node.js";
-import { findFirst, nameOf, nextDeclarator, readTypeName } from "./node.js";
+import { csharpWithin, findFirst, nameOf, nextDeclarator, readTypeName } from "./node.js";
 import { docCommentFor } from "./doc.js";
 
-/** Type names an inheritance clause lists, skipping type-argument noise. */
-function heritageTargets(clause: TSNode | null | undefined): string[] {
+/** The types an inheritance clause lists, skipping type-argument noise. */
+function heritageNodes(clause: TSNode | null | undefined): { to: string; type: TSNode }[] {
   if (!clause) return [];
-  const out: string[] = [];
-  for (const c of clause.namedChildren) {
+  const out: { to: string; type: TSNode }[] = [];
+  for (const type of clause.namedChildren) {
     // `class A extends B<C>` inherits from B, not from C.
-    if (/arguments|parameters/.test(c.type)) continue;
-    const n = readTypeName(c);
-    if (n) out.push(n);
+    if (/arguments|parameters/.test(type.type)) continue;
+    const to = readTypeName(type);
+    if (to) out.push({ to, type });
   }
   return out;
 }
+
+const heritageTargets = (clause: TSNode | null | undefined): string[] => heritageNodes(clause).map((t) => t.to);
 
 const childOfType = (node: TSNode, type: string): TSNode | undefined => node.namedChildren.find((c) => c.type === type);
 
@@ -61,6 +63,15 @@ function tsHeritage(node: TSNode, ctx: { self?: string }): RawRelation[] {
 function firstIsBase(clause: TSNode | undefined, self: string, node: TSNode): RawRelation[] {
   const targets = heritageTargets(clause);
   return targets.map((to, i) => rel(i === 0 ? "extends" : "implements", self, to, node));
+}
+
+// The same for C#, with the namespace each type is written after.
+function csharpBases(clause: TSNode | undefined, self: string, node: TSNode, others: RawRelation["kind"] = "implements"): RawRelation[] {
+  return heritageNodes(clause).map(({ to, type }, i) => {
+    // `record A(int X) : N.B(X)` holds N.B and its arguments in one node.
+    const within = csharpWithin(type.childForFieldName("type") ?? type);
+    return { ...rel(i === 0 ? "extends" : others, self, to, node), ...(within === undefined ? {} : { within }) };
+  });
 }
 
 export interface LangSpec {
@@ -1247,13 +1258,11 @@ export const SPECS: Record<string, LangSpec> = {
       event_field_declaration: (node) => csharpDeclaratorNames(node),
     },
     relationsFrom: {
-      class_declaration: (node, ctx) => (ctx.self ? firstIsBase(childOfType(node, "base_list"), ctx.self, node) : []),
-      struct_declaration: (node, ctx) => (ctx.self ? firstIsBase(childOfType(node, "base_list"), ctx.self, node) : []),
-      record_declaration: (node, ctx) => (ctx.self ? firstIsBase(childOfType(node, "base_list"), ctx.self, node) : []),
+      class_declaration: (node, ctx) => (ctx.self ? csharpBases(childOfType(node, "base_list"), ctx.self, node) : []),
+      struct_declaration: (node, ctx) => (ctx.self ? csharpBases(childOfType(node, "base_list"), ctx.self, node) : []),
+      record_declaration: (node, ctx) => (ctx.self ? csharpBases(childOfType(node, "base_list"), ctx.self, node) : []),
       interface_declaration: (node, ctx) =>
-        ctx.self
-          ? heritageTargets(childOfType(node, "base_list")).map((to) => rel("extends", ctx.self!, to, node))
-          : [],
+        ctx.self ? csharpBases(childOfType(node, "base_list"), ctx.self, node, "extends") : [],
     },
   },
   php: {

@@ -245,20 +245,45 @@ export function readReceiver(node: TSNode | null, onCallNode = false, typeCalls?
   return receiverOf(obj, typeCalls);
 }
 
+// What a C# type's name is written after, which says which of two homonyms it
+// is: "A.B" for `A.B.Log<int>`, "global::A" for `global::A.Log`, "N" for
+// `N::Log`. undefined for a bare name, and for what is no plain path. A path is
+// short; the text of a call chain is not.
+export function csharpWithin(name: TSNode | null): string | undefined {
+  if (!name || name.endIndex - name.startIndex >= 256) return undefined;
+  const text = name.text;
+  if (!/^(?:\w+\s*::\s*)?\w+(?:\s*\.\s*\w+)*\s*(?:<[^()]*>)?$/.test(text)) return undefined;
+  const path = (text.includes("<") ? text.slice(0, text.indexOf("<")) : text).replace(/\s+/g, "");
+  const dot = path.lastIndexOf(".");
+  const within = path.slice(0, dot !== -1 ? dot : Math.max(0, path.indexOf("::")));
+  return within === "" || within === "global" ? undefined : within;
+}
+
+/** What a C# call says of its capitalised receiver: see `receiverIs` and `within` in FileRecord.calls. */
+export interface CsharpReceiver {
+  receiverIs?: "new" | "value";
+  within?: string;
+}
+
 // What the capitalised receiver of a C# call is, where its name alone would read
 // as a type's: a construction, or the value a member (`x.Services.AddApp()`) or
-// a cast gives. undefined where it may be a type: a bare name, or one written
+// a cast gives. Neither where it may be a type: a bare name, or one written
 // after its namespace (`System.IO.File`, `namespaces` holding their first
 // segments).
-export function csharpReceiverIs(callee: TSNode | null, receiver: string | undefined, namespaces: ReadonlySet<string>): "new" | "value" | undefined {
-  if (!callee || receiver === undefined || !/^[A-Z]/.test(receiver)) return undefined;
+export function csharpReceiver(callee: TSNode | null, receiver: string | undefined, namespaces: ReadonlySet<string>): CsharpReceiver {
+  if (!callee || receiver === undefined || !/^[A-Z]/.test(receiver)) return {};
   let obj = callee.type === "member_binding_expression" ? conditionOf(callee) : callee.childForFieldName("expression");
   while (obj && obj.namedChildren.length === 1 && (TRANSPARENT.test(obj.type) || obj.type === "postfix_unary_expression")) obj = obj.namedChildren[0]!;
-  if (!obj || /^(?:identifier|generic_name|predefined_type)$/.test(obj.type)) return undefined;
-  if (NEW_NODE.test(obj.type)) return "new";
-  // A path is short; the text of a call chain is not.
-  const path = obj.endIndex - obj.startIndex < 256 && /^(\w+::)?(\w+)(?:\s*\.\s*\w+)*\s*(?:<[^()]*>)?$/.exec(obj.text);
-  return path && (path[1] !== undefined || namespaces.has(path[2]!)) ? undefined : "value";
+  if (!obj || /^(?:identifier|generic_name|predefined_type)$/.test(obj.type)) return {};
+  if (NEW_NODE.test(obj.type)) return { receiverIs: "new", within: csharpWithin(obj.childForFieldName("type")) };
+  if (CAST.test(obj.type)) return { receiverIs: "value", within: csharpWithin(obj.childForFieldName("type") ?? obj.childForFieldName("right")) };
+  const within = csharpWithin(obj);
+  if (obj.type === "alias_qualified_name") return { within }; // `N::Log`, `global::Log`
+  if (within === undefined) return { receiverIs: "value" };
+  const root = /^\w+/.exec(within)![0];
+  if (within.includes("::") || namespaces.has(root)) return { within };
+  // `this.Services.AddApp()`, `x.Services.AddApp()`: no namespace.
+  return /^[A-Z]/.test(root) ? { receiverIs: "value", within } : { receiverIs: "value" };
 }
 
 // The first segment of the namespace a C# `using` or `namespace` names.

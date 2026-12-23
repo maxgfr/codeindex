@@ -35,8 +35,13 @@ function ref(v: unknown): boolean {
     (v.soft === undefined || v.soft === true);
 }
 
+// What a C# name is written after starts with a name.
+function within(v: unknown): boolean {
+  return v === undefined || (string(v) && /^\w/.test(v));
+}
+
 function call(v: unknown): boolean {
-  return object(v) && string(v.name) && line(v.line) && (v.receiver === undefined || string(v.receiver)) && (v.receiverIs === undefined || v.receiverIs === "new" || v.receiverIs === "value");
+  return object(v) && string(v.name) && line(v.line) && (v.receiver === undefined || string(v.receiver)) && (v.receiverIs === undefined || v.receiverIs === "new" || v.receiverIs === "value") && within(v.within);
 }
 
 function importAlias(v: unknown): boolean {
@@ -45,7 +50,7 @@ function importAlias(v: unknown): boolean {
 
 function relation(v: unknown): boolean {
   return object(v) && (v.kind === "extends" || v.kind === "implements") &&
-    string(v.from) && string(v.to) && line(v.line);
+    string(v.from) && string(v.to) && line(v.line) && within(v.within);
 }
 
 function literal(v: unknown): boolean {

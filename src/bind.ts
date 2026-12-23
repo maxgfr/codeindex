@@ -22,7 +22,7 @@
 // earlier name-driven rules — local shadowing whatever the receiver, proximity
 // inference everywhere, JS/TS's unique-name relaxation — on top of the new
 // evidence, and labels what it found by name alone.
-import type { CodeSymbol, FileRecord } from "./types.js";
+import type { CodeSymbol, FileRecord, RawRelation } from "./types.js";
 import { UNNAMED_RECEIVER } from "./types.js";
 import type { RepoScan } from "./scan.js";
 import { csharpTree, MAX_CSHARP_NAME, resolveImport, type CsharpNamespace, type ResolveContext } from "./resolve.js";
@@ -167,6 +167,8 @@ const FUNCTION_KINDS = new Set(["function", "method", "def", "constructor", "ope
 // → the declaration). Deeper chains are rare, and each hop widens the set.
 const MAX_HOPS = 3;
 
+const firstSegment = (path: string): string => /^\w*/.exec(path)![0];
+
 // A C# method whose class is not recorded, as the regex tier gives them all.
 const isOwnerless = (d: CodeSymbol): boolean => d.parent === undefined && d.kind === "method";
 
@@ -175,6 +177,7 @@ export interface CallSite {
   line: number;
   receiver?: string;
   receiverIs?: "new" | "value";
+  within?: string;
 }
 
 /** What one call site binds to. `corroborated`: stated evidence (the file itself, an import, a re-export chain, package membership) backs it; false for a name-only inference. */
@@ -233,6 +236,12 @@ function goReceiverVar(s: CodeSymbol | undefined): string | undefined {
   return /^func\s*\(\s*([A-Za-z_]\w*)\s/.exec(s.signature)?.[1];
 }
 
+/** Where a C# type written after its namespace is declared. */
+export interface CsharpType {
+  files: string[]; // of its namespace, or of the one around the type it is nested in
+  declared: boolean; // whether one of them declares the type
+}
+
 /**
  * Per-scan binding facts shared by every binder: import targets, re-export
  * hops, package directories and resolved import aliases. relations.ts reads
@@ -249,6 +258,15 @@ export interface BindScope {
   within<T extends CodeSymbolLike>(group: DefGroup<T> | undefined, files: readonly string[], name: string): T[];
   /** What `f`'s imports make its names mean. */
   aliases(f: FileRecord): FileAliases;
+  /**
+   * Where the C# type `f` writes as `within.name` is declared, `files` empty
+   * when that is outside the repo. undefined when the name may be written
+   * after something else than a namespace: a type, or for the `receiver` of a
+   * call a value.
+   */
+  csharpType(f: FileRecord, within: string, name: string, use: "type" | "receiver"): CsharpType | undefined;
+  /** The C# type a base list names: its own name, and the files it is in when the file says which it means. */
+  csharpBase(f: FileRecord, r: RawRelation): { name: string; files?: string[] };
 }
 
 /** The fields the scope reads off a definition. */
@@ -458,15 +476,16 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
   const goPackageName = (dir: string): string | undefined =>
     packageOf("go", dir).find((m) => !isGoTest(m.rel))?.symbols.find((s) => s.kind === "package")?.name;
 
-  // The files declaring the namespace of the C# type `path` names: written from
-  // the root or from a namespace around `f`, and nested in one type at most.
-  // None when it has no namespace; null when that is not one of the repo's.
+  // Where the C# type `path` names is declared: the files of its namespace,
+  // written from the root or from a namespace around `f`. `exact` when all of
+  // the path but its last segment is that namespace, false when one more is a
+  // type's. undefined when it is no namespace of the repo.
   let namespaces: CsharpNamespace | undefined;
-  const csharpFiles = (f: FileRecord, path: string): string[] | null => {
-    const segs = path.split(".");
-    if (segs.length === 1) return [];
-    const around = [(namespaces ??= csharpTree(ctx!.csharpNamespaces))];
-    if (f.pkg !== undefined && f.pkg.length <= MAX_CSHARP_NAME) {
+  const csharpNamespace = (f: FileRecord, path: string): { files: string[]; exact: boolean } | undefined => {
+    const fromRoot = path.startsWith("global::");
+    const segs = (fromRoot ? path.slice(8) : path).split(".");
+    const around = [(namespaces ??= csharpTree((ctx ??= resolveContextFor(scan)).csharpNamespaces))];
+    if (!fromRoot && f.pkg !== undefined && f.pkg.length <= MAX_CSHARP_NAME) {
       for (const seg of f.pkg.split(".")) {
         const inner = around.at(-1)!.within.get(seg);
         if (!inner) break;
@@ -479,16 +498,78 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
     let steps = 4 * (around.length + segs.length) + 256;
     for (let outer = around.length - 1; outer >= 0; outer--) {
       let at: CsharpNamespace | undefined = around[outer];
-      let typeAbove: CsharpNamespace | undefined; // the last segment but one names a type
+      let aboveType: CsharpNamespace | undefined;
       for (let i = 0; at && i < segs.length - 1; i++) {
-        if (steps-- === 0) return null;
-        if (i === segs.length - 2) typeAbove = at;
+        if (steps-- === 0) return undefined;
+        if (i === segs.length - 2) aboveType = at;
         at = at.within.get(segs[i]!);
       }
-      const files = at?.files ?? (segs.length > 2 ? typeAbove?.files : undefined);
-      if (files) return files;
+      if (segs.length > 1 && at?.files) return { files: at.files, exact: true };
+      if (segs.length > 2 && aboveType?.files) return { files: aboveType.files, exact: false };
     }
-    return null;
+    return undefined;
+  };
+
+  // What the first segment of a qualified C# name is known to be: the names of
+  // types and of values the repo declares, and the roots of the namespaces `f`
+  // is in or uses.
+  let csharpNames: { types: Map<string, CodeSymbol[]>; values: Set<string> } | undefined;
+  const csharpDeclared = (): { types: Map<string, CodeSymbol[]>; values: Set<string> } => {
+    if (csharpNames) return csharpNames;
+    csharpNames = { types: new Map(), values: new Set() };
+    for (const file of scan.files) {
+      if (file.lang !== "csharp") continue;
+      for (const s of file.symbols) {
+        if (VALUE_KINDS.has(s.kind)) csharpNames.values.add(s.name);
+        if (!TYPE_KINDS.has(s.kind)) continue;
+        const same = csharpNames.types.get(s.name);
+        if (same) same.push(s);
+        else csharpNames.types.set(s.name, [s]);
+      }
+    }
+    return csharpNames;
+  };
+  const csharpRoots = new Map<string, Set<string>>();
+  const isNamespaceRoot = (f: FileRecord, name: string): boolean => {
+    let roots = csharpRoots.get(f.rel);
+    if (!roots) {
+      roots = new Set(["System", "Microsoft"]);
+      if (f.pkg !== undefined) roots.add(firstSegment(f.pkg));
+      for (const r of f.refs) if (r.kind === "import") roots.add(firstSegment(r.spec));
+      csharpRoots.set(f.rel, roots);
+    }
+    return roots.has(name);
+  };
+
+  const csharpType = (f: FileRecord, within: string, name: string, use: "type" | "receiver"): CsharpType | undefined => {
+    // `N.Log` and `N::Log` after `using N = A.B;`.
+    const [, root, rest] = /^(\w+)(?:::)?(.*)$/.exec(within)!;
+    const alias = root === "global" ? undefined : f.importAliases?.find((a) => a.local === root && a.from !== undefined);
+    const path = alias ? `${alias.from}${rest === "" || rest!.startsWith(".") ? "" : "."}${rest}` : within;
+    const known = within.includes("::") || isNamespaceRoot(f, firstSegment(path));
+    const at = csharpNamespace(f, `${path}.${name}`);
+    const namespace = at && fileOf(at.files[0]!)?.pkg;
+    // `A.Outer.Inner`: an Inner in an Outer. The regex tier records no parent,
+    // but where each begins and ends.
+    const outer = at?.exact === false ? path.slice(path.lastIndexOf(".") + 1) : undefined;
+    const inNamespace = (type: string): CodeSymbol[] => (at ? (csharpDeclared().types.get(type) ?? []).filter((s) => fileOf(s.file)?.pkg === namespace) : []);
+    const holds = (o: CodeSymbol, s: CodeSymbol): boolean => o.file === s.file && o !== s && o.line <= s.line && (s.endLine ?? s.line) <= (o.endLine ?? 0);
+    const declared = inNamespace(name).some((s) => outer === undefined || s.parent === outer || inNamespace(outer).some((o) => holds(o, s)));
+    // `Services.Log.Write()` is on the value of a property, unless Services is
+    // a namespace that declares a Log and nothing says it is a property too.
+    if (use === "receiver" && !known) return at?.exact === true && declared && !csharpDeclared().values.has(root!) ? { files: at.files, declared } : undefined;
+    if (at && (at.exact || declared)) return { files: at.files, declared };
+    // `A.Settings.Default.Save()`: on what a member of a type gives.
+    if (use === "receiver" && outer !== undefined && inNamespace(outer).length) return undefined;
+    // `Outer.Inner` is written after a type.
+    return !known && csharpDeclared().types.has(root!) ? undefined : { files: [], declared: false };
+  };
+
+  const csharpBase = (f: FileRecord, r: RawRelation): { name: string; files?: string[] } => {
+    if (r.within !== undefined) return { name: r.to, files: csharpType(f, r.within, r.to, "type")?.files };
+    const alias = aliases(f).names.get(r.to);
+    if (!alias) return { name: r.to };
+    return { name: alias.name, files: alias.files === null ? [] : alias.files.length ? alias.files : undefined };
   };
 
   const aliases = (f: FileRecord): FileAliases => {
@@ -527,7 +608,8 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
       for (const al of f.importAliases ?? []) {
         if (al.from === undefined) continue; // the module's own `export default X`
         if (f.lang === "csharp") {
-          const files = csharpFiles(f, al.from);
+          // None when it has no namespace; null when that is not one of the repo's.
+          const files = al.from.includes(".") ? (csharpNamespace(f, al.from)?.files ?? null) : [];
           if (!a.names.has(al.local)) a.names.set(al.local, { name: al.name, files, external: files === null });
           continue;
         }
@@ -559,7 +641,7 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
     return a;
   };
 
-  return { namespaceOf: (rel) => fileOf(rel)?.pkg, targets: (rel) => targetsOf.get(rel), reached, within, aliases };
+  return { namespaceOf: (rel) => fileOf(rel)?.pkg, targets: (rel) => targetsOf.get(rel), reached, within, aliases, csharpType, csharpBase };
 }
 
 // One name's definitions, three ways. `any` keeps the first per (name, file)
@@ -627,9 +709,13 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
   let traits: Set<string> | undefined;
   // Every base a type states anywhere (extends, implements, a Ruby include),
   // by last segment, read once: `Child.make()` reaches `Base.make`.
-  let bases: Map<string, string[]> | undefined;
-  const ancestorsMemo = new Map<string, Set<string>>();
-  const ancestorsOf = (type: string): Set<string> => {
+  // A base comes with the files it is in, where C# says which it means: `class
+  // Sub : Log` after `using Log = A.Logger;` inherits from no other Logger.
+  type Bases = Map<string, readonly string[] | undefined>;
+  let bases: Map<string, { name: string; files?: readonly string[] }[]> | undefined;
+  let basesInFiles = false; // whether one has its files said
+  const ancestorsMemo = new Map<string, Bases>();
+  const ancestorsOf = (type: string): Bases => {
     const known = ancestorsMemo.get(type);
     if (known) return known;
     if (!bases) {
@@ -638,18 +724,27 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         for (const r of file.relations ?? []) {
           const from = lastSegment(r.from);
           const list = bases.get(from) ?? [];
-          list.push(lastSegment(r.to));
+          const base = file.lang === "csharp" ? scope.csharpBase(file, r) : { name: lastSegment(r.to) };
+          if (base.files) basesInFiles = true;
+          list.push(base);
           bases.set(from, list);
         }
     }
-    const out = new Set<string>();
+    const out: Bases = new Map();
     ancestorsMemo.set(type, out);
     const queue = [type];
     while (queue.length && out.size < 32) {
-      for (const b of bases.get(queue.shift()!) ?? []) if (!out.has(b) && b !== type) out.add(b), queue.push(b);
+      for (const { name, files } of bases.get(queue.shift()!) ?? []) {
+        if (name === type) continue;
+        if (!out.has(name)) out.set(name, files), queue.push(name);
+        // Two types of the name are among the bases: the files of both.
+        else if (files === undefined) out.set(name, undefined);
+        else if (out.get(name)) out.set(name, [...new Set([...out.get(name)!, ...files])]);
+      }
     }
     return out;
   };
+  const basesSayFiles = (): boolean => (ancestorsOf(""), basesInFiles);
   const inTrait = (d: CodeSymbol): boolean =>
     d.parent !== undefined &&
     (traits ??= new Set(scan.files.flatMap((f) => f.symbols.filter((s) => TRAIT_KINDS.has(s.kind)).map((s) => `${f.rel}\0${s.name}`)))).has(`${d.file}\0${d.parent}`);
@@ -988,6 +1083,11 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       typeHint?: string;
       typed?: boolean;
       built?: boolean; // typed, by `new`
+      // C#: the files the type of `typeHint` (or, for a bare call, the type it
+      // builds) is in, where the file says which it means.
+      files?: readonly string[];
+      // C#: the class around a bare call and its bases, when one has its files said.
+      inside?: string;
       results: Map<string, Resolved | null>;
     }
     const reading = (shape: Shape, receiver?: string, selfType?: string, typeHint?: string, typed?: boolean): Reading =>
@@ -1030,8 +1130,45 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
     // the enclosing declaration (a `self`, or a SHAPED family's typed header).
     const byReceiver = new Map<string, Reading>();
     const byEnclosing = new Map<CodeSymbol | null, Map<string, Reading>>();
+    const qualified = new Map<string, Reading | null>();
+    const byClass = new Map<CodeSymbol | null, Reading>();
+    const enclosingOf = (c: CallSite): CodeSymbol | undefined => {
+      usable ??= f.symbols.filter((s) => !REFERENCE_KINDS.has(s.kind));
+      return enclosingAmong(usable, c.line);
+    };
+    // C#: a type written after its namespace (`A.Log.Write()`, `new A.Log()`).
+    // undefined when that is not what the call is on.
+    const readQualified = (c: CallSite, within: string): Reading | undefined => {
+      const name = c.receiver ?? c.name;
+      const at = scope.csharpType(f, within, name, c.receiver === undefined || c.receiverIs === "new" ? "type" : "receiver");
+      if (!at) return undefined;
+      if (c.receiver === undefined) return at.files.length ? { ...reading("bare"), files: at.files } : OUTSIDE;
+      // A cast to a type of outside gives a value, which has extension methods.
+      if (!at.files.length && c.receiverIs !== "value") return OUTSIDE;
+      if (at.files.length && !at.declared && c.receiverIs === "value") return undefined;
+      if (at.declared && ownTypes.has(name) && at.files.includes(f.rel)) return reading("self", name, name, name);
+      const typed = at.declared || c.receiverIs === "new" || (c.receiverIs === undefined && namesType(name));
+      return { ...reading("foreign", name, undefined, name, typed), files: at.files, ...(c.receiverIs === "new" ? { built: true } : {}) };
+    };
+    // C#: a bare call may be on a member the class around it inherits, from a
+    // base the file says which of two it is.
+    const readInherited = (e: CodeSymbol | undefined): Reading => {
+      const cls = classAround(e);
+      return cls !== undefined && [...ancestorsOf(cls).values()].some((files) => files !== undefined) ? { ...reading("bare"), inside: cls } : BARE;
+    };
     const read = (c: CallSite, enclosing: CodeSymbol | undefined): Reading => {
       let receiver = c.receiver;
+      if (family === "csharp" && !recall && c.within !== undefined) {
+        const key = [receiver ?? "", receiver === undefined ? c.name : "", c.receiverIs ?? "", c.within].join("\u0000");
+        let r = qualified.get(key);
+        if (r === undefined) qualified.set(key, (r = readQualified(c, c.within) ?? null));
+        if (r) return r;
+      } else if (family === "csharp" && !recall && receiver === undefined && basesSayFiles()) {
+        enclosing ??= enclosingOf(c);
+        let r = byClass.get(enclosing ?? null);
+        if (!r) byClass.set(enclosing ?? null, (r = readInherited(enclosing)));
+        return r;
+      }
       if (receiver === undefined) return BARE;
       if (receiver === UNNAMED_RECEIVER) return UNNAMED;
       if (family === "rust" && receiver === "super") {
@@ -1064,7 +1201,9 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
           const named = typeNamedLike(receiver);
           // What a C# member or cast gives is a value, whatever its capitals.
           const type = c.receiverIs !== "value" && ((family === "csharp" && aliases.names.has(receiver)) || namesType(receiver));
-          r = named ? self(named) : reading("foreign", receiver, undefined, aliases.names.get(receiver)?.name ?? receiver, type);
+          const alias = aliases.names.get(receiver);
+          r = named ? self(named) : reading("foreign", receiver, undefined, alias?.name ?? receiver, type);
+          if (type && alias?.files?.length) r = { ...r, files: alias.files };
         }
         if (r) {
           if (c.receiverIs === "new" && r.shape === "foreign") r = { ...r, built: true };
@@ -1072,10 +1211,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
           return r;
         }
       }
-      if (enclosing === undefined) {
-        usable ??= f.symbols.filter((s) => !REFERENCE_KINDS.has(s.kind));
-        enclosing = enclosingAmong(usable, c.line);
-      }
+      enclosing ??= enclosingOf(c);
       let inScope = byEnclosing.get(enclosing ?? null);
       if (!inScope) byEnclosing.set(enclosing ?? null, (inScope = new Map()));
       r = inScope.get(receiver);
@@ -1100,11 +1236,17 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       // is read like `self`; one declared elsewhere names the type to prefer.
       if (receiver === "super") {
         const cls = classAround(e);
-        const base = cls !== undefined ? (baseOf(cls) ?? (family === "csharp" ? [...ancestorsOf(cls)][0] : undefined)) : undefined;
         // C#: the base is a named type — its members or nothing, and nothing
         // when the class states none (`object`'s). Another part may state it.
-        if (family === "csharp" && cls !== undefined)
-          return base === undefined ? OUTSIDE : reading("self", receiver, ownTypes.has(base) ? base : undefined, base, true);
+        if (family === "csharp" && cls !== undefined) {
+          const stated = f.relations?.find((r) => r.kind === "extends" && r.from === cls);
+          const [first] = ancestorsOf(cls);
+          const { name, files } = stated ? scope.csharpBase(f, stated) : { name: first?.[0], files: first?.[1] };
+          if (name === undefined || files?.length === 0) return OUTSIDE;
+          const own = ownTypes.has(name) && files?.includes(f.rel) !== false;
+          return { ...reading("self", receiver, own ? name : undefined, name, true), files };
+        }
+        const base = cls !== undefined ? baseOf(cls) : undefined;
         return base !== undefined && ownTypes.has(base) ? self(base) : reading("foreign", receiver, undefined, base);
       }
       // The enclosing header states the receiver's type: Go's method receiver
@@ -1123,10 +1265,16 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       const { shape, receiver, selfType, typeHint } = how;
       // The type a C# variable, property or cast is named after, and its bases.
       let named: Set<string> | undefined;
-      const namedTypes = (): Set<string> => {
-        if (named) return named;
-        const type = (typeHint ?? receiver ?? "").replace(/^_+/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
-        return (named = new Set([type, ...ancestorsOf(type)]));
+      const namedAfter = (): string => how.inside ?? (typeHint ?? receiver ?? "").replace(/^_+/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
+      const namedTypes = (): Set<string> => (named ??= new Set([namedAfter(), ...ancestorsOf(namedAfter()).keys()]));
+      // C#: a member of another type of the same name than the one meant.
+      const inherited = family === "csharp" && !recall ? ancestorsOf(namedAfter()) : undefined;
+      const isHomonym = (d: CodeSymbol): boolean => {
+        if (!inherited) return false;
+        const owner = d.parent === undefined ? undefined : lastSegment(d.parent);
+        // The regex tier does not say whose a method is, only the file it is in.
+        if (how.files && (owner === undefined ? how.typed === true && isOwnerless(d) : owner === typeHint)) return !how.files.includes(d.file);
+        return owner !== undefined && inherited.get(owner)?.includes(d.file) === false;
       };
       // A C# extension method of a type the receiver is named after:
       // `Request.IsLocal()` for `this HttpRequest`.
@@ -1142,15 +1290,19 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         const own = list.filter((d) => d.parent !== undefined && lastSegment(d.parent) === typeHint);
         if (own.length) return own;
         // A member the type inherits or mixes in (`Child.make()` on Base).
-        const up = typeHint !== undefined ? ancestorsOf(typeHint) : new Set<string>();
+        const up: Bases = typeHint !== undefined ? ancestorsOf(typeHint) : new Map();
         // C# overrides level after level: the nearest type declaring it.
         if (family === "csharp") {
-          const nearest = [...up].find((t) => list.some((d) => d.parent === t));
+          const nearest = [...up.keys()].find((t) => list.some((d) => d.parent === t));
           return list.filter((d) => nearest !== undefined && d.parent === nearest);
         }
         return list.filter((d) => d.parent !== undefined && up.has(lastSegment(d.parent)));
       };
       const prefer = (list: readonly CodeSymbol[]): readonly CodeSymbol[] => {
+        if (how.inside !== undefined) {
+          const nearest = [...namedTypes()].find((t) => list.some((d) => d.parent === t));
+          return nearest === undefined ? list : list.filter((d) => d.parent === nearest);
+        }
         if (!how.typed || recall) {
           const own = preferParent(list, typeHint, receiver);
           if (family !== "csharp" || recall || own.length < list.length) return own;
@@ -1198,7 +1350,8 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       const scopeLine = receiver?.startsWith(INLINE_SUPER) ? Number(receiver.slice(INLINE_SUPER.length)) : undefined;
       const reachable = (d: CodeSymbol): boolean =>
         !(bareRust && d.kind === "enum-member" && !variantInScope(d)) &&
-        !(scopeLine !== undefined && (d.file !== f.rel || modScope(d.line) !== scopeLine));
+        !(scopeLine !== undefined && (d.file !== f.rel || modScope(d.line) !== scopeLine)) &&
+        !isHomonym(d);
       // 1. The file's own declaration. A bare call reaches a top-level one
       //    (any, where the shape proves nothing), a call on the enclosing
       //    object a member of its type. A call on a module or on some other
@@ -1223,6 +1376,8 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         // stated or named type is exact.
         if (!local && receiver !== undefined && SELF_NAMES.has(receiver)) local = ownMember.get(name);
       }
+      if (local && shape === "bare" && how.files?.includes(f.rel) === false) local = undefined;
+      if (local && family === "csharp" && shape !== "bare" && isHomonym(local)) local = undefined;
       if (local && !reachable(local)) {
         local = f.symbols.find((s) => s.name === name && !REFERENCE_KINDS.has(s.kind) && !NOT_CALLABLE.has(s.kind) && reachable(s));
       }
@@ -1233,7 +1388,8 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       let callee = name;
       if (shape === "bare") {
         const renamed = aliases.names.get(name);
-        if (renamed) ({ name: callee, files: restrict } = renamed);
+        if (how.files) restrict = [...how.files];
+        else if (renamed) ({ name: callee, files: restrict } = renamed);
       } else if (shape === "module") restrict = rustModules?.get(receiver!) ?? aliases.modules.get(receiver!);
       // A Rust path to an ancestor module reaches its private items too.
       const viaPath = rustModules?.has(receiver!) === true && shape === "module";
@@ -1268,7 +1424,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
           if (family === "rust") hits = hits.filter(reachable);
           const chosen = pickCandidate(f.rel, hits, scope.namespaceOf);
           if (chosen) return { hit: { def: chosen, corroborated: true }, local: false };
-          if (hits.length) return null; // a proximity tie
+          if (hits.length || (shape === "bare" && how.files)) return null; // a proximity tie, or a type its namespace does not show
           // An in-repo module that does not visibly declare the name. JS/TS
           // and Go state every export, so nothing does; a Python module also
           // gains attributes from star imports and assignments the extractor
@@ -1286,10 +1442,9 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       if (family === "csharp" && how.typed && !recall) {
         let all = (byName.get(callee) ?? []).filter((d) => d.exported && familyOf(d.lang) === family && d.file !== f.rel);
         if (receiver === "super") for (const d of protectedNamed(callee)) if (d.file !== f.rel) all.push(d);
-        // `using Log = A.Logger;` says which `Logger`: not one of another
-        // namespace. A member of its bases may be declared anywhere.
-        const from = aliases.names.get(receiver ?? "")?.files;
-        if (from?.length) all = all.filter((d) => from.includes(d.file) || (d.parent !== undefined && lastSegment(d.parent) !== typeHint));
+        // `using Log = A.Logger;` and `A.Logger.X()` say which `Logger`: not one
+        // of another namespace. A member of its bases may be declared anywhere.
+        all = all.filter((d) => !isHomonym(d));
         let found = membersOfType(all);
         if (!found.length)
           found = all.filter((d) => (how.built === true ? EXTENSION.test(d.signature ?? "") : extendsNamed(d)));
@@ -1306,8 +1461,9 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       }
 
       // 3. Everything the file reaches by stated evidence.
-      const reached = corroborated(callee, pool);
-      const stated = prefer(family === "rust" ? reached.filter(reachable) : core(reached));
+      const found = corroborated(callee, pool);
+      const reached = family === "rust" || family === "csharp" ? found.filter(reachable) : found;
+      const stated = prefer(core(reached));
       if (stated.length) {
         const chosen = pickCandidate(f.rel, stated, scope.namespaceOf);
         return chosen ? { hit: { def: chosen, corroborated: true }, local: false } : null;
@@ -1317,7 +1473,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       const group = exportedGroup(callee, family, recall ? "any" : guessPool);
       if (!group) return null;
       const outside = defsOutside(group, f.rel);
-      const cands = family === "rust" ? outside.filter(reachable) : core(outside);
+      const cands = core(family === "rust" || family === "csharp" ? outside.filter(reachable) : outside);
       if (!cands.length) return null;
       let guesses: CodeSymbol[] = [...cands];
       if (recall) {

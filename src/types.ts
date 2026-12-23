@@ -139,7 +139,8 @@ export const SCHEMA_VERSION = 5;
 // v29: a Go import is read from the import declarations alone, no longer from
 // the example in a package's doc comment or from a raw string.
 // v30: C# `using X = A.B;` is recorded as an import alias, its calls say when a
-// capitalised receiver is a value or built by `new` (`receiverIs`), a regex-tier
+// capitalised receiver is a value or built by `new` (`receiverIs`), a call and a
+// base say which namespace a type is written after (`within`), a regex-tier
 // `new A.B()` has no receiver, `base.f()` has the receiver `super`, and the
 // part of a file its grammar cannot parse still gives its declarations; PHP's
 // `require` is read wherever it is code (`case require`, `RETURN require`), not
@@ -261,6 +262,7 @@ export interface RawRelation {
   from: string; // the declaring type's name
   to: string; // the base/interface name as written (last qualified segment)
   line: number; // 1-based line of the declaration stating it
+  within?: string; // C#: what `to` is written after ("A.B" for `class X : A.B.Log`)
 }
 
 // A name a file's imports bind to something declared elsewhere under ANOTHER
@@ -293,7 +295,7 @@ export interface FileRecord {
   refs: RawRef[]; // unresolved outbound links/imports
   pkg?: string; // Java: the file's `package` declaration — anchors source roots
   idents?: string[]; // distinctive identifiers referenced (transient — feeds `use` edges, not persisted)
-  // Unresolved call-site callee names (deduped by name+line+receiver, sorted by
+  // Unresolved call-site callee names (deduped by name+line+receiver, `within` included, sorted by
   // name, line then receiver; cap 8192, where a capped file keeps one site per
   // distinct callee first — see capCallSites — and sets `callsCapped`). Transient-ish: consumed by the graph builder's
   // global call resolution pass, not surfaced in the graph itself. `receiver`
@@ -306,8 +308,10 @@ export interface FileRecord {
   // (`fetch().then(...)`). Receiver-gated sink catalogs (ultrasec) key on it.
   // `receiverIs` (C#) says a capitalised receiver is no type's name, as it may
   // be in `Assert.Equal()`: a construction (`new`), or the value of a member
-  // (`x.Services.Add()`) or a cast.
-  calls?: { name: string; line: number; receiver?: string; receiverIs?: "new" | "value" }[];
+  // (`x.Services.Add()`) or a cast. `within` (C#) is what the type is written
+  // after, its namespace as a rule: "A.B" for `A.B.Log.Write()` and for
+  // `new A.B.Log()`, whose name alone may be another namespace's too.
+  calls?: { name: string; line: number; receiver?: string; receiverIs?: "new" | "value"; within?: string }[];
   // JS/TS named-import bindings (cap 256, deduped, sorted) — feeds the JS/TS
   // import-evidence gate in call resolution.
   importedNames?: string[];

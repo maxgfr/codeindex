@@ -116,7 +116,9 @@ function resolveAll(scan: RepoScan, importPairs: Set<string>, ctx?: ResolveConte
     const family = familyOf(f.lang);
     const aliases = scope.aliases(f);
     for (const r of f.relations) {
-      const renamed = aliases.names.get(r.to);
+      // C#'s `class Sub : A.Log` says where Log is, as an alias does.
+      const said = r.within === undefined ? undefined : scope.csharpBase(f, r).files;
+      const renamed = said ? { name: r.to, files: said } : aliases.names.get(r.to);
       const name = renamed?.name ?? r.to;
       const group = defs.get(name)?.get(family);
       if (!group) continue;
@@ -124,7 +126,7 @@ function resolveAll(scan: RepoScan, importPairs: Set<string>, ctx?: ResolveConte
       if (renamed) {
         // The import says where the base comes from; outside the repo, nowhere.
         if (!renamed.files) continue;
-        target = pickCandidate(f.rel, scope.within(group, renamed.files, name), scope.namespaceOf);
+        target = pickCandidate(f.rel, scope.within(group, [...renamed.files], name), scope.namespaceOf);
       } else {
         // Prefer a candidate the file actually imports (or declares itself);
         // fall back to proximity.
