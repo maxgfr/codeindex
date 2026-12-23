@@ -11,6 +11,7 @@ import { buildSymbolGraph } from "../src/symbolgraph.js";
 import { buildTypeHierarchy, implementationsOf } from "../src/relations.js";
 import { importPairsFor, resolveContextFor } from "../src/derived.js";
 import { collectCallsRegex, extractCode } from "../src/extract/code.js";
+import { readImportAliases } from "../src/ast/aliases.js";
 import { UNNAMED_RECEIVER } from "../src/types.js";
 import { buildArtifactsFromScan } from "../src/pipeline.js";
 
@@ -230,6 +231,26 @@ function bindings(opts: { recall?: boolean } = {}): string[] {
 const sitesIn = (all: string[], file: string): string[] => all.filter((b) => b.startsWith(file + ":"));
 
 describe("import aliases (extraction)", () => {
+  // Cut at the first `<` of what ends with `>`. From every `<` in turn, 64,000
+  // of them took ten seconds.
+  it("reads a C# alias target of many type arguments in one pass", () => {
+    const node = (type: string, text: string, startIndex: number, namedChildren: unknown[] = []) => ({
+      type,
+      text,
+      startIndex,
+      namedChildren,
+      childForFieldName: (field: string) => (field === "name" ? (namedChildren[0] ?? null) : null),
+    });
+    const read = (target: string) => {
+      const using = node("using_directive", "", 0, [node("identifier", "X", 6), node("qualified_name", target, 10)]);
+      return readImportAliases({ namedChildren: [using] } as unknown as Parameters<typeof readImportAliases>[0], "csharp");
+    };
+    expect(read("global::A.List<B<int>>")).toEqual([{ local: "X", name: "List", from: "A.List" }]);
+    expect(read("A.B")).toEqual([{ local: "X", name: "B", from: "A.B" }]);
+    const started = performance.now();
+    expect(read("A<int>.".repeat(64_000) + "Z")).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(2_500);
+  });
 
   it("records renamed, default and namespace imports, and the module's own default export", () => {
     const rec = scan.files.find((f) => f.rel === "ts/aliased.ts")!;

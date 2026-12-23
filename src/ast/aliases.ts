@@ -156,7 +156,8 @@ function readCsharp(node: TSNode, out: ImportAlias[]): void {
     const alias = node.childForFieldName("name");
     const target = alias && node.namedChildren.find((c) => c.startIndex > alias.startIndex);
     if (!alias || !target) return;
-    const from = target.text.replace(/^global::/, "").replace(/<[^]*>$/, "");
+    const text = target.text.replace(/^global::/, "");
+    const from = text.endsWith(">") && text.includes("<") ? text.slice(0, text.indexOf("<")) : text;
     if (/^[A-Za-z_][\w.]*$/.test(from)) out.push({ local: alias.text, name: from.slice(from.lastIndexOf(".") + 1), from });
   } else if (/^(?:file_scoped_)?namespace_declaration$|^declaration_list$|^preproc_/.test(node.type)) {
     for (const c of node.namedChildren) readCsharp(c, out);
