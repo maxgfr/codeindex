@@ -1232,6 +1232,19 @@ describe("a call on a type the repo does not declare", () => {
     });
   });
 
+  // The alias was cut into its 100,000 segments again at each of the calls.
+  it("C#: a very long alias is not read again at each call", () => {
+    const uses = Array.from({ length: 6000 }, (_, i) => `X.T${i}.Go();`).join("\n");
+    const src = `using X = ${"A.".repeat(100_000)}Z;\nclass K { void M() {\n${uses}\n} }\n`;
+    withRepo({ "a.cs": src, "b.cs": "namespace Q { public class C { public static void Go() {} } }\n" }, (dir) => {
+      const local = scanRepo(dir);
+      const pairs = importPairsFor(local);
+      const started = performance.now();
+      buildCallerIndex(local, pairs);
+      expect(performance.now() - started).toBeLessThan(2_500);
+    });
+  });
+
   describe("C#: two classes of one name", () => {
     const logger = (ns: string, more = ""): string => `namespace ${ns} { public class Logger { public static void WriteLog() {} ${more} } }\n`;
     const src = { "src/A.cs": logger("A"), "test/B.cs": logger("B") };

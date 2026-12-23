@@ -482,6 +482,8 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
   // type's. undefined when it is no namespace of the repo.
   let namespaces: CsharpNamespace | undefined;
   const csharpNamespace = (f: FileRecord, path: string): { files: string[]; exact: boolean } | undefined => {
+    // An alias may stand for a path of any length, and is read again at each call.
+    if (path.length > MAX_CSHARP_NAME) return undefined;
     const fromRoot = path.startsWith("global::");
     const segs = (fromRoot ? path.slice(8) : path).split(".");
     const around = [(namespaces ??= csharpTree((ctx ??= resolveContextFor(scan)).csharpNamespaces))];
