@@ -49,6 +49,7 @@ interface RawRelation {
     from: string;
     to: string;
     line: number;
+    within?: string;
 }
 interface ImportAlias {
     local: string;
@@ -75,6 +76,7 @@ interface FileRecord {
         line: number;
         receiver?: string;
         receiverIs?: "new" | "value";
+        within?: string;
     }[];
     importedNames?: string[];
     importAliases?: ImportAlias[];
@@ -564,6 +566,8 @@ interface CodeInfo {
         name: string;
         line: number;
         receiver?: string;
+        receiverIs?: "new" | "value";
+        within?: string;
     }[];
     importedNames?: string[];
     importAliases?: ImportAlias[];
@@ -595,6 +599,7 @@ interface AstResult {
         line: number;
         receiver?: string;
         receiverIs?: "new" | "value";
+        within?: string;
     }[];
     importedNames: string[];
     importAliases: ImportAlias[];
