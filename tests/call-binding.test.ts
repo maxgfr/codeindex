@@ -9,7 +9,7 @@ import { buildCallerIndex } from "../src/callers.js";
 import { resolveCallEdges } from "../src/calls.js";
 import { buildSymbolGraph } from "../src/symbolgraph.js";
 import { buildTypeHierarchy, implementationsOf } from "../src/relations.js";
-import { importPairsFor } from "../src/derived.js";
+import { importPairsFor, resolveContextFor } from "../src/derived.js";
 import { collectCallsRegex, extractCode } from "../src/extract/code.js";
 import { UNNAMED_RECEIVER } from "../src/types.js";
 import { buildArtifactsFromScan } from "../src/pipeline.js";
@@ -230,6 +230,7 @@ function bindings(opts: { recall?: boolean } = {}): string[] {
 const sitesIn = (all: string[], file: string): string[] => all.filter((b) => b.startsWith(file + ":"));
 
 describe("import aliases (extraction)", () => {
+
   it("records renamed, default and namespace imports, and the module's own default export", () => {
     const rec = scan.files.find((f) => f.rel === "ts/aliased.ts")!;
     expect(rec.importAliases).toEqual([
@@ -1169,6 +1170,45 @@ describe("a call on a type the repo does not declare", () => {
     // A member its base declares is still reached, wherever that is.
     const base = { "src/Root.cs": "namespace C { public class Root { public static void Close() {} } }\n", "src/A.cs": logger("A", " : C.Root"), "test/B.cs": logger("B") };
     expect(calls({ ...base, "test/T.cs": cs("using Log = A.Logger;", "Log.Close();") })).toEqual(["3 src/Root.cs Root.Close"]);
+  });
+
+  it("C#: an alias is read from every namespace around it, the innermost first", () => {
+    const deep = Array.from({ length: 40 }, (_, i) => `N${i}`).join(".");
+    const src = {
+      "src/Near.cs": `namespace ${deep}.Logs { public class Log { public static void Write() {} } public class Box { public class Lid { public static void Shut() {} } } }\n`,
+      "src/Mid.cs": "namespace N0.N1.Logs { public class Log { public static void Write() {} } }\n",
+      "src/Root.cs": "namespace Tools.Logs { public class Log { public static void Write() {} } }\n",
+      "src/Far.cs": "namespace N0.N1.Tools2 { public class Log { public static void Write() {} } }\n",
+    };
+    const use = (target: string, call: string): string => `namespace ${deep} {\nusing X = ${target};\nclass T { void Run() { ${call} } } }\n`;
+    const at = (target: string, call = "X.Write();"): string[] => calls({ ...src, "test/T.cs": use(target, call) });
+    expect(at("Logs.Log")).toEqual(["3 src/Near.cs Log.Write"]);
+    expect(at("Tools2.Log")).toEqual(["3 src/Far.cs Log.Write"]);
+    expect(at("Tools.Logs.Log")).toEqual(["3 src/Root.cs Log.Write"]);
+    expect(at("N0.N1.Logs.Log")).toEqual(["3 src/Mid.cs Log.Write"]);
+    expect(at("Logs.Box.Lid", "X.Shut();")).toEqual(["3 src/Near.cs Lid.Shut"]);
+    expect(at("Vendor.Logs.Log")).toEqual([]);
+  });
+
+  // 8 aliases, each looked up from 2,000 namespaces: the names built for it
+  // were 64 million characters, for a file of 4,000.
+  it("C#: aliases under a long namespace cost what the file is long", () => {
+    const using = Array.from({ length: 8 }, (_, i) => `using X${i} = B.C;`).join("\n");
+    const src = `${using}\nnamespace ${"A.".repeat(2000)}Z { class K { void M() { X0.Go(); } } }\n`;
+    withRepo({ "a.cs": src, "b.cs": "namespace Q { public class C { public static void Go() {} } }\n" }, (dir) => {
+      const local = scanRepo(dir);
+      const pairs = importPairsFor(local);
+      const ctx = resolveContextFor(local);
+      let read = 0;
+      ctx.csharpNamespaces = new (class extends Map<string, string[]> {
+        override get(ns: string): string[] | undefined {
+          read += ns.length;
+          return super.get(ns);
+        }
+      })(ctx.csharpNamespaces);
+      expect(buildCallerIndex(local, pairs).size).toBe(0);
+      expect(read).toBeLessThan(10 * src.length);
+    });
   });
 
   it("C#: a type written after its namespace is that type", () => {

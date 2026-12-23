@@ -25,7 +25,7 @@
 import type { CodeSymbol, FileRecord } from "./types.js";
 import { UNNAMED_RECEIVER } from "./types.js";
 import type { RepoScan } from "./scan.js";
-import { resolveImport, type ResolveContext } from "./resolve.js";
+import { csharpTree, MAX_CSHARP_NAME, resolveImport, type CsharpNamespace, type ResolveContext } from "./resolve.js";
 import { addDef, defsOutside, familyOf, importTargets, importedDefs, pickCandidate, type DefGroup, type DefTable } from "./calls.js";
 import { enclosingAmong } from "./callers.js";
 import { resolveContextFor } from "./derived.js";
@@ -461,16 +461,32 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
   // The files declaring the namespace of the C# type `path` names: written from
   // the root or from a namespace around `f`, and nested in one type at most.
   // None when it has no namespace; null when that is not one of the repo's.
+  let namespaces: CsharpNamespace | undefined;
   const csharpFiles = (f: FileRecord, path: string): string[] | null => {
     const segs = path.split(".");
     if (segs.length === 1) return [];
-    const around = f.pkg?.split(".") ?? [];
-    for (let outer = around.length; outer >= 0; outer--) {
-      for (const cut of [1, 2]) {
-        const ns = [...around.slice(0, outer), ...segs.slice(0, -cut)].join(".");
-        const files = segs.length > cut ? ctx!.csharpNamespaces.get(ns) : undefined;
-        if (files) return files;
+    const around = [(namespaces ??= csharpTree(ctx!.csharpNamespaces))];
+    if (f.pkg !== undefined && f.pkg.length <= MAX_CSHARP_NAME) {
+      for (const seg of f.pkg.split(".")) {
+        const inner = around.at(-1)!.within.get(seg);
+        if (!inner) break;
+        around.push(inner);
       }
+    }
+    // Each namespace around the file is left at the first segment it does not
+    // hold. The bound is what no real path comes near: without it, `A.A.A…`
+    // inside `A.A.A…` costs the product of the two lengths.
+    let steps = 4 * (around.length + segs.length) + 256;
+    for (let outer = around.length - 1; outer >= 0; outer--) {
+      let at: CsharpNamespace | undefined = around[outer];
+      let typeAbove: CsharpNamespace | undefined; // the last segment but one names a type
+      for (let i = 0; at && i < segs.length - 1; i++) {
+        if (steps-- === 0) return null;
+        if (i === segs.length - 2) typeAbove = at;
+        at = at.within.get(segs[i]!);
+      }
+      const files = at?.files ?? (segs.length > 2 ? typeAbove?.files : undefined);
+      if (files) return files;
     }
     return null;
   };

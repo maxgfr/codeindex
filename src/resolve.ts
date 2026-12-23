@@ -1590,6 +1590,32 @@ function resolveCsharp(spec: string, ctx: ResolveContext): Resolution {
   return best ? { kind: "resolved", target: best } : { kind: "external" };
 }
 
+// The longest full name the C# compiler takes (its metadata's limit). A longer
+// one is no program's, and only makes what reads it segment by segment slow.
+export const MAX_CSHARP_NAME = 1023;
+
+/** A C# namespace: those directly inside it, by last segment, and the files declaring it. */
+export interface CsharpNamespace {
+  within: Map<string, CsharpNamespace>;
+  files?: string[];
+}
+
+/** The repo's namespaces as a tree, from the root (which no file declares). */
+export function csharpTree(namespaces: ReadonlyMap<string, string[]>): CsharpNamespace {
+  const root: CsharpNamespace = { within: new Map() };
+  for (const [ns, files] of namespaces) {
+    if (ns.length > MAX_CSHARP_NAME) continue;
+    let at = root;
+    for (const seg of ns.split(".")) {
+      let next = at.within.get(seg);
+      if (!next) at.within.set(seg, (next = { within: new Map() }));
+      at = next;
+    }
+    at.files = files;
+  }
+  return root;
+}
+
 // Each namespace's dotted prefixes (`A`, `A.B` for `A.B.C`, and `A.B.C`
 // itself) -> the byStr-first file of any namespace at or under it, so a
 // `using` that names a parent namespace is one lookup instead of a scan of
@@ -1598,7 +1624,7 @@ function buildCsharpPrefix(namespaces: Map<string, string[]>): Map<string, strin
   const out = new Map<string, string>();
   for (const [ns, files] of namespaces) {
     const f = files[0];
-    if (f === undefined) continue;
+    if (f === undefined || ns.length > MAX_CSHARP_NAME) continue;
     for (let i = ns.indexOf("."); ; i = ns.indexOf(".", i + 1)) {
       const prefix = i === -1 ? ns : ns.slice(0, i);
       const cur = out.get(prefix);
