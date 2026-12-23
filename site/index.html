@@ -38,19 +38,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="light dark" />
 <title>codeindex: index a code repository for AI agents and CLIs</title>
-<meta name="description" content="Find symbols, references and dependencies in a code repository with one file and zero dependencies: a CLI, a JavaScript library and an MCP server, 16 languages." />
+<meta name="description" content="Find symbols, references and dependencies in a code repository with one file and zero dependencies: a CLI, a JavaScript library and an MCP server, 17 languages." />
 <link rel="canonical" href="https://codeindex.maxgfr.fr/" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="codeindex" />
 <meta property="og:title" content="codeindex: index a code repository for AI agents and CLIs" />
-<meta property="og:description" content="Find symbols, references and dependencies in a code repository with one file and zero dependencies: a CLI, a JavaScript library and an MCP server, 16 languages." />
+<meta property="og:description" content="Find symbols, references and dependencies in a code repository with one file and zero dependencies: a CLI, a JavaScript library and an MCP server, 17 languages." />
 <meta property="og:url" content="https://codeindex.maxgfr.fr/" />
 <meta property="og:image" content="https://codeindex.maxgfr.fr/og.png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
 <meta property="og:locale" content="en_US" />
 <meta name="twitter:card" content="summary_large_image" />
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"codeindex","url":"https://codeindex.maxgfr.fr/","description":"Find symbols, references and dependencies in a code repository with one file and zero dependencies: a CLI, a JavaScript library and an MCP server, 16 languages.","image":"https://codeindex.maxgfr.fr/og.png","applicationCategory":"DeveloperApplication","operatingSystem":"Any","inLanguage":["en"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"sameAs":"https://github.com/maxgfr/codeindex","author":{"@type":"Person","name":"Maxime Golfier","url":"https://maxgfr.fr/"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"codeindex","url":"https://codeindex.maxgfr.fr/","description":"Find symbols, references and dependencies in a code repository with one file and zero dependencies: a CLI, a JavaScript library and an MCP server, 17 languages.","image":"https://codeindex.maxgfr.fr/og.png","applicationCategory":"DeveloperApplication","operatingSystem":"Any","inLanguage":["en"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"sameAs":"https://github.com/maxgfr/codeindex","author":{"@type":"Person","name":"Maxime Golfier","url":"https://maxgfr.fr/"}}</script>
 <link
   rel="icon"
   href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23101720'/%3E%3Cpath d='M7 7 17 9 M17 9 10 18 M7 7 10 18' stroke='%233987e5' stroke-width='1.5' fill='none'/%3E%3Ccircle cx='7' cy='7' r='2.3' fill='%233987e5'/%3E%3Ccircle cx='17' cy='9' r='2.3' fill='%233987e5'/%3E%3Ccircle cx='10' cy='18' r='2.3' fill='%233987e5'/%3E%3C/svg%3E"
@@ -981,10 +981,10 @@
         <h1>codeindex</h1>
         <p class="pitch">
           Zero-install, deterministic repo-indexing engine — one vendorable
-          file, a library, a CLI, and 29 MCP tools.
+          file, a library, a CLI, and 40 MCP tools.
         </p>
         <p class="lede">
-          Walks a repo, extracts symbols and imports across 16 languages (21
+          Walks a repo, extracts symbols and imports across 17 languages (21
           tree-sitter grammars), resolves cross-file references into a typed
           link-graph, and renders byte-identical artifacts every time it runs.
           Vendor the single <code>engine.mjs</code>, install it from npm or
@@ -996,7 +996,7 @@
             href="https://github.com/maxgfr/codeindex/blob/main/LICENSE"
             ><span class="dot" aria-hidden="true"></span>MIT license</a
           >
-          <span class="pill">v2.22.0</span>
+          <a class="pill" href="https://github.com/maxgfr/codeindex/releases/latest">Latest release</a>
           <span class="pill">Node ≥ 18</span>
           <a class="pill" href="https://www.npmjs.com/package/@maxgfr/codeindex"
             >npm · @maxgfr/codeindex</a
@@ -1129,8 +1129,8 @@
           spread across worker threads; a warm rerun of
           <code>vercel/next.js</code> in around a second, and roughly twice that
           for one touched file; far fewer tokens than a raw grep dump for a
-          single-symbol lookup; 16 languages; 0 runtime dependencies;
-          byte-identical rebuilds on 7/7 measured repos; 29 MCP tools.
+          single-symbol lookup; 17 languages; 0 runtime dependencies;
+          byte-identical rebuilds on 7/7 measured repos; 40 MCP tools.
         </p>
       </noscript>
     </div>
@@ -1474,7 +1474,7 @@ codeindex search  <span class="comment">"http client retry"</span> --repo .</cod
 
         <div class="quickstart-panel" role="tabpanel" id="qs-panel-mcp" aria-labelledby="qs-tab-mcp" hidden>
           <p>
-            Serves the engine over stdio: 29 tools, including
+            Serves the engine over stdio: 40 tools, including
             <code>scan_summary</code>, <code>graph</code>,
             <code>symbols</code>, <code>find_symbol</code>,
             <code>find_references</code>, <code>callers</code>,
@@ -1537,7 +1537,7 @@ docker run -i --rm -v "$PWD":/work ghcr.io/maxgfr/codeindex mcp</code></pre>
           </p>
           <div class="code">
             <div class="code-bar"><span class="code-dots" aria-hidden="true"><span></span><span></span><span></span></span><button class="copy-btn" data-copy-target="vendor-cmd">copy</button></div>
-            <pre><code id="vendor-cmd">node scripts/sync-engine.mjs --ref v2.22.0</code></pre>
+            <pre><code id="vendor-cmd">node scripts/sync-engine.mjs --ref vX.Y.Z</code></pre>
           </div>
           <p class="qs-link">
             Version-constant semantics:
@@ -1591,7 +1591,7 @@ docker run -i --rm -v "$PWD":/work ghcr.io/maxgfr/codeindex mcp</code></pre>
                 each run with an incremental cache
               </td>
               <td>
-                16 regex extractors (always on) / 21 tree-sitter grammars —
+                17 regex extractors (always on) / 21 tree-sitter grammars —
                 15 committed, 6 pulled on demand
               </td>
               <td>npm i -g, brew, or docker — zero runtime deps</td>
@@ -5088,10 +5088,10 @@ docker run -i --rm -v "$PWD":/work ghcr.io/maxgfr/codeindex mcp</code></pre>
       },
       {
         label: "Languages",
-        value: "15",
+        value: "17",
         unit: "",
         context:
-          "always-on regex extraction; 13 of them also get tree-sitter AST precision when the grammar sidecar is present.",
+          "always-on regex extraction; all but Swift, Dart and Prisma can also use a tree-sitter grammar.",
       },
       {
         label: "Runtime dependencies",
@@ -5108,7 +5108,7 @@ docker run -i --rm -v "$PWD":/work ghcr.io/maxgfr/codeindex mcp</code></pre>
       },
       {
         label: "MCP tools",
-        value: "26",
+        value: "40",
         unit: "",
         context:
           "over stdio: scan, graph, symbols, search, callers, symbolic edits, memory, rules…",
@@ -5550,7 +5550,7 @@ docker run -i --rm -v "$PWD":/work ghcr.io/maxgfr/codeindex mcp</code></pre>
           ["tie", "n/a", "n/a on next.js"],
           [ctagsSizeBigMs < sizeBigMs ? "lead" : "tie", ctagsSizeBig, ctagsSizeBig + " tags file — definitions only"]] },
         { a: "Language coverage", s: "for retrieval", c: [
-          ["tie", "16", "16 regex extractors / 21 tree-sitter grammars — covers all 7 bench repos incl. Rust"],
+          ["tie", "17", "17 regex extractors / 21 tree-sitter grammars — covers all 7 bench repos incl. Rust"],
           ["lead", "40+", "40+ via LSP — the broadest here"],
           ["tie", "36", "36 via tree-sitter"],
           ["tie", "many", "broad generic parser rules"]] },

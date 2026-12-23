@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { TOOLS } from "../src/mcp.js";
 
 // Guards the two ways the marketing site (site/index.html) can silently go
 // wrong, both of which actually happened and were fixed in refactor(site):
@@ -68,5 +69,29 @@ describe("site/index.html stays a faithful, data-driven view of the benchmarks",
     for (const gone of ["cdt[6]", "cdt[7]", "tokenRow[6]", "nextRow[2]", "nextRow[3]"]) {
       expect(js.includes(gone), `${gone} replaced by a colIndex lookup`).toBe(false);
     }
+  });
+
+  // The counts are written by hand in several places of the page, and each had
+  // stopped at a different release.
+  it("states the number of MCP tools and languages the engine has", () => {
+    const page = html.replace(embeddedBlock(html), "");
+    const tile = (label: string) => new RegExp(`label: "${label}",\\s*value: "(\\d+)"`).exec(page)?.[1];
+    const counts = (re: RegExp) => [...page.matchAll(re)].map((m) => Number(m[1]));
+
+    const tools = counts(/(\d+) (?:MCP )?tools\b/g);
+    expect(tools.length).toBeGreaterThan(2);
+    expect([...new Set([...tools, Number(tile("MCP tools"))])]).toEqual([TOOLS.length]);
+
+    // One extractor per file of src/lang, next to the shared code and the registry.
+    const shared = ["common.ts", "registry.ts"];
+    const extractors = readdirSync(new URL("../src/lang", import.meta.url)).filter((f) => !shared.includes(f));
+    const languages = counts(/(?<![~\d])(\d+) (?:languages|regex extractors)\b/g);
+    expect(languages.length).toBeGreaterThan(3);
+    expect([...new Set([...languages, Number(tile("Languages"))])]).toEqual([extractors.length]);
+  });
+
+  it("names no release that the next one makes old", () => {
+    const page = html.slice(0, html.indexOf(OPEN_TAG));
+    expect(page.match(/(?:--ref |>)v\d+\.\d+\.\d+/g)).toBeNull();
   });
 });

@@ -53,7 +53,7 @@ compares](#how-it-compares).
   and graph node, but its symbols and call sites are not extracted: one-letter
   noise for the first, copies of the sources' definitions for the second.
 - **Extract symbols** via tree-sitter (15 committed grammars, plus 6 more via
-  `grammars pull`) or per-language regex rules (16 languages, always available),
+  `grammars pull`) or per-language regex rules (17 languages, always available),
   plus a dedicated scanner for Prisma schemas.
   Each symbol carries its **complete signature** (parameters and return type,
   not the first physical line; one line, with no comment and no body — not an
