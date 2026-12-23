@@ -16568,6 +16568,7 @@ function createBindScope(scan2, pairs, ctxIn) {
   const goPackageName = (dir) => packageOf("go", dir).find((m) => !isGoTest(m.rel))?.symbols.find((s) => s.kind === "package")?.name;
   let namespaces;
   const csharpNamespace = (f, path) => {
+    if (path.length > MAX_CSHARP_NAME) return void 0;
     const fromRoot = path.startsWith("global::");
     const segs = (fromRoot ? path.slice(8) : path).split(".");
     const around = [namespaces ??= csharpTree((ctx ??= resolveContextFor(scan2)).csharpNamespaces)];
