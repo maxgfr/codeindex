@@ -309,6 +309,17 @@ encoding and original bytes, and marks whether decoded offsets address those byt
 keep their own classification and editing policy; `readText` remains the compatible
 string-only reader.
 
+### Reusing a persisted index
+
+`preloadSession(repo, options)` seeds a scan from the `cache.json` that `codeindex
+index` wrote, and returns the artifacts too when they still describe the tree;
+`preloadArtifacts` and `indexStatus` judge them the same way. A tool that writes
+its own `cache.json` instead of running `index` must write its `linkTargets`
+as well: `{ "present": [...], "absent": [...] }`, the sorted paths that
+`scan.linkTargets` holds after the build, those that exist and those that do not. Without that field the
+per-file records are still reused, but the artifacts never are (`indexStatus`
+says `linked-files`), and every run rebuilds them.
+
 ### Two grammar tiers
 
 | tier | languages | how you get it |
