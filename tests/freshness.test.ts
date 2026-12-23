@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { sha1 } from "../src/hash.js";
 import { freshArtifacts, readFreshness } from "../src/freshness.js";
 import { getArtifacts } from "../src/mcp/session.js";
@@ -18,6 +18,7 @@ import { buildResolveContext, resolveDocLink } from "../src/resolve.js";
 import { scanRepo } from "../src/scan.js";
 import type { Graph } from "../src/types.js";
 import { readPersistedIndex } from "../src/preload.js";
+import { writeEmbeddingsFileAtomic } from "../src/embed/persist.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mini-repo", import.meta.url));
 const CLI = fileURLToPath(new URL("../scripts/cli.mjs", import.meta.url));
@@ -80,40 +81,97 @@ describe("the index's own files", { timeout: 60_000 }, () => {
 });
 
 describe("a link in place of an index file", { timeout: 60_000 }, () => {
-  it("is not written through when it leaves the repository", () => {
-    const repo = freshRepo();
-    const outside = join(repo, "..", "outside.txt");
-    const run = (...args: string[]): { status: number | null; stderr: string } => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: ENV });
+  const run = (args: string[], env: NodeJS.ProcessEnv = ENV): { status: number | null; stderr: string } => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env });
+  const emptyIndex = (repo: string): void => {
     rmSync(idx(repo), { recursive: true, force: true });
     mkdirSync(idx(repo));
-    for (const [name, target] of [["graph.json", outside], ["freshness.json", outside], ["cache.json", join(repo, "..", "new.txt")]] as const) {
-      writeFileSync(outside, "mine\n");
+  };
+  const model = fileURLToPath(new URL("./fixtures/embed-model", import.meta.url));
+
+  it("is not written through, whether it leaves the repository or not", () => {
+    const repo = freshRepo();
+    const outside = join(repo, "..", "outside.txt");
+    const inside = join(repo, "mine.md");
+    emptyIndex(repo);
+    const cases = [
+      ["graph.json", outside, outside],
+      ["freshness.json", outside, outside],
+      ["symbols.json", join("..", "mine.md"), inside],
+      ["cache.json", join(repo, "..", "new.txt"), undefined],
+      ["embeddings.bin", join("..", "mine.md"), inside],
+    ] as const;
+    for (const [name, target, file] of cases) {
+      if (file) writeFileSync(file, "mine\n");
       symlinkSync(target, idx(repo, name));
-      const res = run("index", "--repo", repo, "--out", idx(repo));
-      expect(res.status).toBe(2);
-      expect(res.stderr).toContain(`${idx(repo, name)} is a symbolic link out of the repository`);
-      expect(readFileSync(outside, "utf8")).toBe("mine\n");
-      expect(existsSync(join(repo, "..", "new.txt"))).toBe(false);
-      expect(readdirSync(idx(repo))).toEqual([name]);
+      const commands = [["index", "--repo", repo, "--out", idx(repo)]];
+      if (name === "graph.json") commands.push(["graph", "--repo", repo, "--out", idx(repo, name)]);
+      if (name === "embeddings.bin") commands.push(["embed", "build", "--repo", repo, "--out", idx(repo)]);
+      for (const command of commands) {
+        const res = run(command, { ...ENV, CODEINDEX_EMBED_DIR: model });
+        expect(res.status).toBe(2);
+        expect(res.stderr).toContain(`${idx(repo, name)} is a symbolic link, to ${target}`);
+        if (file) expect(readFileSync(file, "utf8")).toBe("mine\n");
+        expect(existsSync(join(repo, "..", "new.txt"))).toBe(false);
+        expect(readdirSync(idx(repo))).toEqual([name]);
+      }
       rmSync(idx(repo, name));
     }
-    const model = fileURLToPath(new URL("./fixtures/embed-model", import.meta.url));
-    symlinkSync(outside, idx(repo, "embeddings.bin"));
-    const res = spawnSync(process.execPath, [CLI, "embed", "build", "--repo", repo, "--out", idx(repo)], { encoding: "utf8", env: { ...ENV, CODEINDEX_EMBED_DIR: model } });
-    expect(res.stderr).toContain("is a symbolic link out of the repository");
-    expect(readFileSync(outside, "utf8")).toBe("mine\n");
   });
 
-  it("is written through inside the repository, or inside an --out that is outside it", () => {
+  it("is refused in an --out outside the repository too", () => {
     const repo = freshRepo();
+    const out = join(repo, "..", "out");
+    mkdirSync(join(out, "data"), { recursive: true });
+    symlinkSync(join("data", "graph.json"), join(out, "graph.json"));
+    expect(run(["index", "--repo", repo, "--out", out]).status).toBe(2);
+    expect(readdirSync(join(out, "data"))).toEqual([]);
+  });
+
+  it("does not matter for the index folder itself, which may be one", () => {
+    const repo = freshRepo();
+    const elsewhere = join(repo, "..", "elsewhere");
     rmSync(idx(repo), { recursive: true, force: true });
-    for (const out of [idx(repo), join(repo, "..", "out")]) {
-      mkdirSync(join(out, "data"), { recursive: true });
-      symlinkSync(join("data", "graph.json"), join(out, "graph.json"));
-      cli(["index", "--repo", repo, "--out", out]);
-      expect(lstatSync(join(out, "graph.json")).isSymbolicLink()).toBe(true);
-      expect(JSON.parse(readFileSync(join(out, "data", "graph.json"), "utf8"))).toHaveProperty("fileEdges");
-    }
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, idx(repo), "dir");
+    index(repo);
+    expect(lstatSync(idx(repo)).isSymbolicLink()).toBe(true);
+    expect(readdirSync(elsewhere)).toEqual(expect.arrayContaining(["cache.json", "graph.json", "symbols.json"]));
+    expect(index(repo)).toContain("(unchanged — artifacts reused)");
+  });
+
+  // The temporary name was `<file>.tmp-<pid>`: a repository could hold a link
+  // for each likely pid, and it was opened, followed and renamed over the file.
+  it("is no way in under a temporary file's name", () => {
+    const repo = freshRepo();
+    emptyIndex(repo);
+    const outside = join(repo, "..", "outside.txt");
+    writeFileSync(outside, "mine\n");
+    // Loaded before the CLI, in the same process: it knows the pid.
+    const plant = join(repo, "..", "plant.mjs");
+    writeFileSync(
+      plant,
+      `import { symlinkSync } from "node:fs";\nfor (const name of ["graph.json", "symbols.json", "cache.json", "freshness.json"]) symlinkSync(${JSON.stringify(outside)}, ${JSON.stringify(idx(repo))} + "/" + name + ".tmp-" + process.pid);\n`,
+    );
+    const res = spawnSync(process.execPath, ["--import", pathToFileURL(plant).href, CLI, "index", "--repo", repo, "--out", idx(repo)], { encoding: "utf8", env: ENV });
+    expect(res.status).toBe(0);
+    expect(readFileSync(outside, "utf8")).toBe("mine\n");
+    for (const name of ["graph.json", "symbols.json", "cache.json", "freshness.json"]) expect(lstatSync(idx(repo, name)).isFile()).toBe(true);
+    const bin = join(idx(repo), "embed-cache", "endpoint-1.bin");
+    mkdirSync(idx(repo, "embed-cache"));
+    symlinkSync(outside, `${bin}.${process.pid}.tmp`);
+    expect(writeEmbeddingsFileAtomic(bin, new Uint8Array([1]))).toBe(true);
+    expect(readFileSync(outside, "utf8")).toBe("mine\n");
+    expect(lstatSync(bin).isFile()).toBe(true);
+  });
+
+  it("leaves a cache folder that is a link alone", () => {
+    const repo = freshRepo();
+    emptyIndex(repo);
+    const cache = join(repo, "..", "cache");
+    mkdirSync(cache);
+    symlinkSync(cache, idx(repo, "embed-cache"), "dir");
+    expect(writeEmbeddingsFileAtomic(join(idx(repo), "embed-cache", "endpoint-1.bin"), new Uint8Array([1]))).toBe(false);
+    expect(readdirSync(cache)).toEqual([]);
   });
 });
 

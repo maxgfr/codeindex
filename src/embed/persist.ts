@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { isLink, replaceFile } from "../replace-file.js";
 import { deserializeEmbeddings, type EmbeddingIndex } from "./index.js";
 
 // Reading a persisted embedding index back, for REUSE only. Node-only (fs), so
@@ -24,16 +25,15 @@ export function readEmbeddingsFile(path: string): EmbeddingIndex | undefined {
 
 // Write through a temp file + rename, so a concurrent reader (another search,
 // the MCP server) sees the old file or the new one, never half of one. Best
-// effort: a read-only index dir must not fail the search that tried to cache.
+// effort: a read-only index dir must not fail the search that tried to cache,
+// and a link in place of the cache folder is left alone.
 export function writeEmbeddingsFileAtomic(path: string, bytes: Uint8Array): boolean {
-  const tmp = `${path}.${process.pid}.tmp`;
   try {
+    if (isLink(dirname(path))) return false;
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(tmp, bytes);
-    renameSync(tmp, path);
+    replaceFile(path, bytes);
     return true;
   } catch {
-    rmSync(tmp, { force: true });
     return false;
   }
 }

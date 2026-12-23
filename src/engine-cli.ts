@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileArgReadings, resolveFileArg } from "./patharg.js";
 import { SCHEMA_VERSION, EXTRACTOR_VERSION, type FileRecord, type Graph } from "./types.js";
 import { ENGINE_VERSION } from "./types.js";
@@ -37,10 +37,11 @@ import {
 } from "./preload.js";
 import { indexStatus } from "./status.js";
 import { freshArtifacts, proveFresh, renderFreshness, FRESHNESS_FILE, type FreshnessScanOptions } from "./freshness.js";
-import { indexOutputs, realPath, renderLinkTargets } from "./link-targets.js";
+import { indexOutputs, renderLinkTargets } from "./link-targets.js";
+import { refuseLinks, replaceOrRewrite } from "./replace-file.js";
 import { classify } from "./classify.js";
 import { compatibleEntries, extractionProfile, sameExtractionProfile, sameGrammarStamps } from "./cache.js";
-import { isInside, walk, type WalkResult } from "./walk.js";
+import { walk, type WalkResult } from "./walk.js";
 import { implementationsOf, typeEntry } from "./relations.js";
 import { callPath, neighborhood } from "./symbolgraph.js";
 import { buildCallerIndex, buildRawCallerIndex, callerIndexForNames, lookupCallerEntry, rawCallerSitesFor, refNames } from "./callers.js";
@@ -827,56 +828,21 @@ export function parseFlags(args: string[]): CliFlags {
   return flags;
 }
 
-// To --out (replaced atomically, as the index artifacts are), or stdout —
-// `--out -` included: it used to create a file named "-".
+// To --out, or stdout — `--out -` included: it used to create a file named "-".
+// The user names that path: a symlink, a device (/dev/stdout, /dev/null) or a
+// fifo there is written THROUGH, since a rename would put a regular file in its
+// place and the output would never reach its target. An index file is not (see
+// replace-file.ts), whichever command writes it.
 function emit(content: string | Uint8Array, out?: string): void {
-  if (out && out !== "-") writeArtifact(out, content);
-  else process.stdout.write(content);
-}
-
-// Replace an index artifact in one step: write a sibling temp file, then
-// rename it over the target (atomic on POSIX). graph.json, symbols.json and
-// cache.json used to be truncated and rewritten in place, so a reader polling
-// them mid-index — CI, an editor plugin, the MCP server's artifact preload —
-// saw an empty or half-written file, and a crash mid-write left torn JSON until
-// the next index. The temp name is one the self-index guard skips (scan.ts), so
-// even an --out at the repo root never indexes a leftover. Where the temp file
-// or the rename is refused (a Windows reader holding the target open), fall
-// back to the historical in-place write rather than failing the index.
-function writeArtifact(path: string, data: string | Uint8Array): void {
-  // A symlink, a device (/dev/stdout, /dev/null) or a fifo is written
-  // THROUGH: renaming a temp file over it replaced the link or the device
-  // with a regular file and the output never reached its target.
-  try {
-    const st = lstatSync(path);
-    if (!st.isFile()) {
-      writeFileSync(path, data);
-      return;
-    }
-  } catch {
-    // absent: a new regular file, written atomically below
-  }
-  const temp = `${path}.tmp-${process.pid}`;
-  try {
-    writeFileSync(temp, data);
-    renameSync(temp, path);
+  if (!out || out === "-") {
+    process.stdout.write(content);
     return;
-  } catch {
-    rmSync(temp, { force: true });
   }
-  writeFileSync(path, data);
-}
-
-// An index file that is a link is written through (see writeArtifact), and a
-// repository can come with one: `.codeindex/graph.json` pointing at a file of
-// the user's had `index` overwrite it. Told before anything is written.
-function refuseEscapingLinks(repo: string, dir: string, names: readonly string[]): void {
-  const [realRepo, realDir] = [realPath(resolve(repo)), realPath(resolve(dir))];
-  for (const name of names) {
-    const target = realPath(join(realDir, name));
-    if (isInside(realRepo, target) || isInside(realDir, target)) continue;
-    throw new Error(`${join(dir, name)} is a symbolic link out of the repository, to ${target}: it is not written through — remove it and retry`);
-  }
+  const name = basename(out);
+  if (INDEX_ARTIFACTS.includes(name)) refuseLinks(dirname(out), [name]);
+  const at = lstatSync(out, { throwIfNoEntry: false });
+  if (at && !at.isFile()) writeFileSync(out, content);
+  else replaceOrRewrite(out, content);
 }
 
 // Path flags that cannot mean what was typed, reported once on stderr (stdout
@@ -1352,7 +1318,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
     if (!flags.out) throw new Error("index needs --out <dir>");
     const outDir = flags.out;
     mkdirSync(outDir, { recursive: true });
-    refuseEscapingLinks(flags.repo, outDir, INDEX_ARTIFACTS);
+    refuseLinks(outDir, INDEX_ARTIFACTS);
     // Incremental cache: reuse per-file records when (schema, extractor) match —
     // same invalidation discipline as ultraindex's cache.json.
     const cachePath = join(outDir, "cache.json");
@@ -1447,7 +1413,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
       } catch {
         current = undefined;
       }
-      if (current !== text) writeArtifact(freshnessPath, text);
+      if (current !== text) replaceOrRewrite(freshnessPath, text);
     };
     const writeCache = (out: Pick<CacheMeta, "graphSha1" | "symbolsSha1" | "embed" | "linkTargets">): void => {
       // No prototype: a file named `__proto__` set the object's prototype
@@ -1461,7 +1427,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
       }
       // Fixed key order; JSON.stringify drops the undefined-valued keys
       // (commit outside a git worktree, embed without a model) cleanly.
-      writeArtifact(
+      replaceOrRewrite(
         cachePath,
         JSON.stringify({
           schemaVersion: SCHEMA_VERSION,
@@ -1514,7 +1480,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
       );
     } else if (restampedGraph) {
       const graphJson = renderGraphJson(restampedGraph);
-      writeArtifact(graphPath, graphJson);
+      replaceOrRewrite(graphPath, graphJson);
       writeCache({ graphSha1: sha1(graphJson), symbolsSha1: meta.symbolsSha1, embed: meta.embed, linkTargets: meta.linkTargets });
       process.stderr.write(
         `codeindex: ${scan.files.length} files → ${outDir}/graph.json + symbols.json${scan.capped ? " (capped)" : ""} (unchanged at a new commit — graph.json restamped, symbols.json reused)\n`,
@@ -1525,8 +1491,8 @@ export async function runCli(rawArgv: string[]): Promise<void> {
       for (const n of notes ?? []) process.stderr.write(`codeindex: note: ${n}\n`);
       const graphJson = renderGraphJson(graph);
       const symbolsJson = renderSymbolsJson(symbols);
-      writeArtifact(graphPath, graphJson);
-      writeArtifact(symbolsPath, symbolsJson);
+      replaceOrRewrite(graphPath, graphJson);
+      replaceOrRewrite(symbolsPath, symbolsJson);
       // Deterministic embeddings sidecar: written next to graph.json ONLY when a
       // model asset is present (opt-in). Silently skipped otherwise — no model, no
       // embeddings.bin, no impact on the graph/symbols consumers.
@@ -1538,7 +1504,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
         // the bytes are the same as a from-scratch build's.
         const index = buildEmbeddingIndex(scan, model, { previous: readEmbeddingsFile(embedPath) });
         const bytes = serializeEmbeddings(index);
-        writeArtifact(embedPath, bytes);
+        replaceOrRewrite(embedPath, bytes);
         embedMeta = { embedVersion: EMBED_VERSION, modelId: model.modelId, sha1: sha1(bytes) };
         embedNote = ` + embeddings.bin (${index.records.length} records, model ${model.modelId})`;
       }
@@ -1595,10 +1561,11 @@ export async function runCli(rawArgv: string[]): Promise<void> {
   } else if (cmd === "scip") {
     const scan = await readScan();
     const bytes = renderScip(scan, { projectRoot: flags.projectRoot });
+    if (flags.out === undefined) refuseLinks(resolve(), ["index.scip"]);
     const out = flags.out ?? resolve("index.scip");
     if (out === "-") process.stdout.write(Buffer.from(bytes));
     else {
-      writeArtifact(out, bytes);
+      emit(bytes, out);
       process.stderr.write(`codeindex: SCIP index → ${out} (${bytes.length} bytes)\n`);
     }
   } else if (cmd === "callers") {
@@ -1911,18 +1878,19 @@ export async function runCli(rawArgv: string[]): Promise<void> {
       }
       const model = loadEmbedModel(modelDir)!;
       mkdirSync(flags.out, { recursive: true });
-      refuseEscapingLinks(flags.repo, flags.out, ["embeddings.bin"]);
+      refuseLinks(flags.out, ["embeddings.bin"]);
       const scan = await readScan();
       const index = buildEmbeddingIndex(scan, model, { previous: readEmbeddingsFile(join(flags.out, "embeddings.bin")) });
-      writeArtifact(join(flags.out, "embeddings.bin"), serializeEmbeddings(index));
+      replaceOrRewrite(join(flags.out, "embeddings.bin"), serializeEmbeddings(index));
       process.stderr.write(`codeindex: ${index.records.length} embedding records → ${flags.out}/embeddings.bin (model ${model.modelId})\n`);
     } else if (sub === "pull") {
       // Default: the official published asset + its pinned sha256. A user-set
       // CODEINDEX_EMBED_URL overrides both (mirror/custom model, no verification).
       const { url, sha256 } = resolveEmbedPullUrl();
       const destDir = process.env.CODEINDEX_EMBED_DIR ?? join(flags.repo, ".codeindex", "models");
+      if (process.env.CODEINDEX_EMBED_DIR === undefined) refuseLinks(join(flags.repo, ".codeindex"), ["models"]);
       mkdirSync(destDir, { recursive: true });
-      refuseEscapingLinks(flags.repo, destDir, ["model.json"]);
+      refuseLinks(destDir, ["model.json"]);
       process.stderr.write(`codeindex: fetching model from ${maskUrl(url)} → ${join(destDir, "model.json")}\n`);
       let body: string;
       try {
@@ -1946,7 +1914,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
         return;
       }
       // Atomically: an interrupted pull left a torn model.json behind.
-      writeArtifact(join(destDir, "model.json"), body);
+      replaceOrRewrite(join(destDir, "model.json"), body);
       process.stderr.write(`codeindex: model written to ${join(destDir, "model.json")}\n`);
     } else {
       throw new Error("embed needs a subcommand: status | build | pull | serve");

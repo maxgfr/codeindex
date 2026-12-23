@@ -517,7 +517,8 @@ re-extracts exactly the files it affects. Freshness is keyed on `(size,
 mtime)`; for an edit that preserves both, `--full-hash` re-hashes every file
 and `--no-index-cache` ignores the cache altogether (for `index` too).
 Artifacts are replaced atomically (a temp file renamed over the old one), so a
-concurrent reader never sees a torn file.
+concurrent reader never sees a torn file. One that is a symbolic link is refused,
+wherever it leads, since a repository may come with it; the index dir may be one.
 
 Next to `cache.json`, `index` writes `freshness.json`: each file's `(hash,
 size, mtime)`, the artifact shas and versions, without the per-file records
