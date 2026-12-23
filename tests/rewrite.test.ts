@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { hoistLeadingFlags } from "../src/engine-cli.js";
 import { rewriteCommand, shellQuote, tokenize } from "../src/rewrite.js";
 
@@ -431,7 +431,11 @@ describe("hoistLeadingFlags", () => {
 });
 
 describe("flag ordering is symmetric (CLI e2e)", () => {
-  const REPO = fileURLToPath(new URL("./fixtures/mini-repo", import.meta.url));
+  // A copy: other test files index the fixture itself meanwhile, and the folder they
+  // leave in it for a moment would be counted by one of the two scans only.
+  const REPO = join(mkdtempSync(join(tmpdir(), "codeindex-flags-")), "mini-repo");
+  cpSync(fileURLToPath(new URL("./fixtures/mini-repo", import.meta.url)), REPO, { recursive: true });
+  afterAll(() => rmSync(dirname(REPO), { recursive: true, force: true }));
   it("`--repo X scan` equals `scan --repo X`", () => {
     const before = execFileSync(process.execPath, [CLI, "--repo", REPO, "scan"], { encoding: "utf8" });
     const after = execFileSync(process.execPath, [CLI, "scan", "--repo", REPO], { encoding: "utf8" });
