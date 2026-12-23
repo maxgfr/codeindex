@@ -58,9 +58,9 @@ async function fetchWasm(name) {
   const url = new URL(`./grammars/${name}`, self.location.href).href;
   // Cached so a second repo — and every reload — skips the download entirely.
   // Grammar wasm is immutable per release, so there is nothing to invalidate.
-  // The cache is best effort: maxgfr.github.io is one origin shared by many
-  // sites, so its quota can be full, and private windows may refuse Cache
-  // Storage outright. Either way the grammar still loads from the network.
+  // The cache is best effort: the browser's storage quota can be full, and
+  // private windows may refuse Cache Storage outright. Either way the grammar
+  // still loads from the network.
   const cache = self.caches ? await caches.open(GRAMMAR_CACHE).catch(() => null) : null;
   const hit = cache ? await cache.match(url).catch(() => undefined) : undefined;
   if (hit) return new Uint8Array(await hit.arrayBuffer());

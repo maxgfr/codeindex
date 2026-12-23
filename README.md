@@ -1,7 +1,7 @@
 # codeindex
 
-[![Site](https://img.shields.io/badge/site-maxgfr.github.io%2Fcodeindex-2a78d6)](https://maxgfr.github.io/codeindex/)
-[![Playground](https://img.shields.io/badge/playground-index%20a%20repo%20in%20your%20browser-a8460f)](https://maxgfr.github.io/codeindex/playground/)
+[![Site](https://img.shields.io/badge/site-codeindex.maxgfr.fr-2a78d6)](https://codeindex.maxgfr.fr/)
+[![Playground](https://img.shields.io/badge/playground-index%20a%20repo%20in%20your%20browser-a8460f)](https://codeindex.maxgfr.fr/playground/)
 
 Self-contained, deterministic **repo-indexing engine**: file walking, language
 detection, symbol/import extraction (tree-sitter AST with a regex fallback),
@@ -482,7 +482,7 @@ swap the builds behind your back — ask for `/browser` explicitly. `runCli` and
 both are Node-only end to end.
 
 Working example: the
-[playground](https://maxgfr.github.io/codeindex/playground/), which indexes any
+[playground](https://codeindex.maxgfr.fr/playground/), which indexes any
 public repository client-side ([source](site/playground/)).
 
 ## Use as a CLI
