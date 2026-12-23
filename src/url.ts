@@ -2,19 +2,27 @@
 // CODEINDEX_GRAMMARS_URL) may hold credentials: they are sent to that server,
 // and shown to nobody.
 
+const NOT_SHOWN = "(an invalid URL, not shown: it may hold credentials)";
+
 /**
  * A URL as it may be printed or written: no user, no password, and no query
  * value or fragment — which of those is a token cannot be told from its name.
  * A URL that holds none of them is returned as it is.
  */
 export function maskUrl(url: string): string {
-  let u: URL;
+  let u: URL | undefined;
   try {
     u = new URL(url);
   } catch {
-    // Where the password ends in a string that is no URL is anybody's guess.
-    return /[@?#]/.test(url) ? "(an invalid URL, not shown: it may hold credentials)" : url;
+    // shown or hidden below, whole
   }
+  // `user:pass@host/x` parses, with the scheme `user:` and no host. Where the
+  // password ends in what names no host is anybody's guess.
+  if (!u?.host) return /[@?#]/.test(decoded(url)) ? NOT_SHOWN : url;
+  // So it is where one may still be in the path: `https://proxy/https://user:pass@host/x`,
+  // or `https://user:12/34@host/x`, whose password reads as a port and a path.
+  const port = /^[^/\\?#]*:\d*[/\\?#]/.test(url.replace(/^[a-z][\w+.-]*:[/\\]*/i, ""));
+  if (/:[^/]*@/.test(decoded(u.pathname)) || (port && decoded(u.pathname + u.search + u.hash).includes("@"))) return NOT_SHOWN;
   if (!u.username && !u.password && !u.search && !u.hash) return url;
   if (u.username || u.password) u.username = "***";
   u.password = "";
@@ -31,6 +39,10 @@ function decoded(part: string): string {
   }
 }
 
+function invalid(url: string): Error {
+  return new Error(`not a valid URL: ${maskUrl(url)}`);
+}
+
 /**
  * `fetch` for a URL that may hold `user:password@`, which fetch refuses with a
  * message repeating it: they go out as an `Authorization: Basic` header, unless
@@ -41,8 +53,11 @@ export async function fetchUrl(url: string, init: RequestInit): Promise<Response
   try {
     u = new URL(url);
   } catch {
-    throw new Error(`not a valid URL: ${maskUrl(url)}`);
+    throw invalid(url);
   }
+  // `localhost:8756` and `user:pass@host` have what precedes the colon for a
+  // scheme: fetch's own message does not say so.
+  if (!u.host && u.protocol !== "data:") throw invalid(url);
   if (!u.username && !u.password) return fetch(url, init);
   const headers = new Headers(init.headers);
   if (!headers.has("authorization")) {

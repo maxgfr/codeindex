@@ -26,6 +26,7 @@ import { embeddingUnits } from "../src/embed/index.js";
 import { searchSemantic } from "../src/embed/search.js";
 import { scanRepo } from "../src/scan.js";
 import { sha1 } from "../src/hash.js";
+import { maskUrl } from "../src/url.js";
 
 const REPO = fileURLToPath(new URL("./fixtures/mini-repo", import.meta.url));
 const MODEL_DIR = fileURLToPath(new URL("./fixtures/embed-model", import.meta.url));
@@ -376,6 +377,27 @@ describe("credentials in the endpoint URL", () => {
   });
 });
 
+describe("maskUrl", () => {
+  it("shows a URL that holds no credentials as it is", () => {
+    for (const url of [
+      "http://localhost:8756", "http://127.0.0.1:9/base/", "localhost:8756", "nowhere", "file:///srv/model.json",
+      "https://cdn.example.com/npm/@scope/grammars@1.2.3/grammars.tar.gz", "http://[::1]:8756/v1",
+    ])
+      expect(maskUrl(url)).toBe(url);
+  });
+
+  it("hides the credentials of a URL, and all of what it cannot read as one", () => {
+    expect(maskUrl("https://bob:s3cret@h:1/base?key=t0k3n#t0k3n")).toBe("https://***@h:1/base?key=***#***");
+    expect(maskUrl("https:bob:s3cret@h/base")).toBe("https://***@h/base");
+    for (const url of [
+      "bob:s3cret@127.0.0.1:9/base", "bob:s3cret@h", "s3cret@h/base", "//bob:s3cret@h/base", "http//bob:s3cret@h", "bob:s3cret%40h/base",
+      "bob:s3#cret", "h:80?key=s3cret", "h/base?key=s3cret", "https://bob:s3/cret@h/base", "https://bob:80/s3cret@h/base", "https://bob:12?s3cret@h",
+      "https://proxy/https://bob:s3cret@h/base", "https://proxy/bob%3As3cret%40h/base",
+    ])
+      expect(maskUrl(url)).toMatch(/^\(an invalid URL, not shown/);
+  });
+});
+
 describe("CLI wiring — endpoint precedence, success and degradation (exit 0)", () => {
   // Async subprocess (NOT spawnSync): the mock server shares this process's
   // event loop, so a synchronous spawn would deadlock the server for the child.
@@ -510,6 +532,17 @@ describe("CLI wiring — endpoint precedence, success and degradation (exit 0)",
     } finally {
       rmSync(join(repo, ".."), { recursive: true, force: true });
     }
+  });
+
+  it("an endpoint written without a scheme is refused, and its password shown nowhere", async () => {
+    const env = { CODEINDEX_EMBED_ENDPOINT: "bob:s3cret@127.0.0.1:9/base", CODEINDEX_EMBED_DIR: undefined };
+    const search = await run(["search", "http client retry", "--repo", REPO, "--semantic"], env);
+    expect(search.status).toBe(0);
+    expect(search.stderr).toContain("unavailable (not a valid URL: (an invalid URL, not shown");
+    const status = await run(["embed", "status", "--repo", REPO], env);
+    expect(JSON.parse(status.stdout)).toMatchObject({ endpointReachable: false });
+    expect(search.stdout + search.stderr + status.stdout + status.stderr).not.toMatch(/bob|s3cret/);
+    await expect(embedViaEndpoint(["x"], { url: "localhost:8756" })).rejects.toThrow("not a valid URL: localhost:8756/embed");
   });
 
   it("a token in the endpoint's query is in neither the note of a failed search nor `embed status`", async () => {

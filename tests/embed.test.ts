@@ -810,6 +810,7 @@ describe("embed pull — default URL + sha256 verification", () => {
       }
     }
     expect(await pull("http://user:hunter2@host:port/model.json")).not.toMatch(/user:|hunter2/);
+    expect(await pull("user:hunter2@127.0.0.1:9/model.json")).not.toMatch(/user:|hunter2/);
   });
 
   it("CLI `embed pull` fetches from CODEINDEX_EMBED_URL, writes model.json, and `embed status` reports it", async () => {

@@ -637,6 +637,15 @@ describe("CLI grammars status + pull", () => {
     }
   });
 
+  it("shows no credentials of a CODEINDEX_GRAMMARS_URL written without a scheme", async () => {
+    const env = { ...process.env, ...NEUTRAL, CODEINDEX_GRAMMARS_URL: "user:hunter2@127.0.0.1:9/g.tar.gz", XDG_CACHE_HOME: mk("ci-gr-login-") };
+    const pull = await runCli(["grammars", "pull"], env, CLI);
+    expect(pull.status).toBe(1);
+    const st = await runCli(["grammars", "status"], env, CLI);
+    expect(JSON.parse(st.stdout).url).toContain("not shown");
+    expect(pull.stdout + pull.stderr + st.stdout + st.stderr).not.toMatch(/user:|hunter2/);
+  });
+
   it("a tarball missing the runtime wasm is rejected atomically (nothing installed)", async () => {
     const gz = gzipSync(makeTar([{ name: "./typescript.wasm", data: Buffer.from("x") }]));
     const srv = await serveOnce(gz);
