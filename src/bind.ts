@@ -1093,7 +1093,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       // C#: the files the type of `typeHint` (or, for a bare call, the type it
       // builds) is in, where the file says which it means.
       files?: readonly string[];
-      // C#: the class around a bare call and its bases, when one has its files said.
+      // The class around a bare call: Ruby's, and C#'s when one of its bases has its files said.
       inside?: string;
       results: Map<string, Resolved | null>;
     }
@@ -1174,6 +1174,12 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         enclosing ??= enclosingOf(c);
         let r = byClass.get(enclosing ?? null);
         if (!r) byClass.set(enclosing ?? null, (r = readInherited(enclosing)));
+        return r;
+      }
+      if (receiver === undefined && family === "ruby" && !recall && ownTypes.size > 1) {
+        enclosing ??= enclosingOf(c);
+        let r = byClass.get(enclosing ?? null);
+        if (!r) byClass.set(enclosing ?? null, (r = { ...reading("bare"), inside: typeAround(enclosing) }));
         return r;
       }
       if (receiver === undefined) return BARE;
@@ -1366,7 +1372,12 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       //    `Context.Copy`, `this.map.get(k)` is not `Store.get`.
       let local: CodeSymbol | undefined;
       if (recall) local = ownAny.get(name);
-      else if (shape === "bare") local = bareIsFree ? ownFree.get(name) : ownAny.get(name);
+      else if (shape === "bare") {
+        // Ruby's is on `self`: the method of the class around it, before the
+        // one of that name in another class of the file.
+        if (family === "ruby" && how.inside !== undefined) local = memberOf(how.inside, name);
+        local ??= bareIsFree ? ownFree.get(name) : ownAny.get(name);
+      }
       else if (shape === "self") {
         local = selfType !== undefined ? memberOf(selfType, name) : undefined;
         // `super.f()` goes on up the bases this file declares, as far as

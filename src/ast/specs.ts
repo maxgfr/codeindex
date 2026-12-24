@@ -11,10 +11,11 @@
 // Everything after `assignments` is an escape hatch for a grammar shape the two
 // tables cannot express. Each one exists because a real language needs it, and
 // each is documented with which.
-import type { RawRelation } from "../types.js";
+import type { CodeSymbol, RawRelation } from "../types.js";
 import type { TSNode, TypeCalls } from "./node.js";
 import { csharpWithin, findFirst, nameOf, nextDeclarator, readTypeName } from "./node.js";
 import { docCommentFor } from "./doc.js";
+import { rubyBareCalls } from "./ruby-calls.js";
 
 /** The types an inheritance clause lists, skipping type-argument noise. */
 function heritageNodes(clause: TSNode | null | undefined): { to: string; type: TSNode }[] {
@@ -229,6 +230,13 @@ export interface LangSpec {
    * recursion still registers.
    */
   skipCall?: (node: TSNode) => boolean;
+
+  /**
+   * Calls no call node says: Ruby's `normalize`, without argument, receiver or
+   * parentheses, is a plain identifier. Given what the file declares and which
+   * types inherit from which, the start of each such site.
+   */
+  bareCalls?: (root: TSNode, symbols: readonly CodeSymbol[], relations: readonly RawRelation[]) => Set<number>;
 
   /** Emit a bare identifier child of these containers as this kind (TS `enum { A, B }`). */
   bareMembers?: Record<string, string>;
@@ -991,6 +999,7 @@ export const SPECS: Record<string, LangSpec> = {
     // Ruby models every invocation — dotted, parenthesized, or bare command form
     // (`puts "x"`) — as a `call` node whose callee is the `method` field.
     calls: { call: "function" },
+    bareCalls: rubyBareCalls,
     // A bare `private` switches every following definition in the body to
     // private. It is a method call, not a keyword, so nothing but position says so.
     sectionVisibility: (node) =>

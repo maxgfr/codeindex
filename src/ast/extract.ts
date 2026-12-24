@@ -205,6 +205,7 @@ function collectAll(
   spec: LangSpec,
   defNames: Set<string>,
   maxCalls: number,
+  bareCalls: ReadonlySet<number> | undefined,
 ): Collected {
   const identsFound = new Set<string>();
 
@@ -259,6 +260,7 @@ function collectAll(
   while (stack.length) {
     const node = stack.pop()!;
     const type = node.type;
+    if (bareCalls && type === "identifier" && bareCalls.has(node.startIndex)) addCall(node.text, node);
     const kids = node.namedChildren;
     // The five type-class tests below are pure functions of the node type, and
     // a grammar has a few hundred types at most — memoized once per type
@@ -1013,6 +1015,7 @@ export function extractAst(
       spec,
       new Set(symbols.map((s) => s.name)),
       opts.maxCalls ?? DEFAULT_MAX_CALLS,
+      spec.bareCalls?.(root, symbols, relations),
     );
     const wantImports = opts.imports !== false;
     const refs = wantImports ? extractImports(ext, content) : [];

@@ -1525,6 +1525,87 @@ it("a Java class local to a method has callers in its file only", () => {
   }
 });
 
+// `normalize` alone is a method call unless a variable has that name, and the
+// grammar reads an identifier: a helper called that way had no caller at all.
+describe("a bare Ruby name is a call when no variable has it", () => {
+  const sites = (src: string) => extractCode("a.rb", ".rb", src).calls?.filter((c) => c.name === "hit").map((c) => [c.line, c.receiver]) ?? [];
+  const lines = (body: string) => sites(`class A\n  attr_reader :other\n  def hit; end\n${body}\nend\n`).map(([line]) => line);
+
+  it("binds it to the method", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-bare-"));
+    try {
+      writeFileSync(join(dir, "a.rb"), "class A\n  def normalize; end\n  def go\n    normalize\n    save if normalize\n  end\nend\n");
+      const local = scanRepo(dir);
+      expect(buildCallerIndex(local, importPairsFor(local)).get("normalize")?.callers).toEqual([
+        { file: "a.rb", line: 4 },
+        { file: "a.rb", line: 5 },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("wherever an expression is", () => {
+    expect(lines("def a\nhit\nx = hit\nhit.b\n[1].each { |i| hit }\n\"#{hit}\"\nf(k: hit)\nreturn hit if x\nend")).toEqual([5, 6, 7, 8, 9, 10, 11]);
+    expect(lines("def a(x = hit)\nend\ndef b = hit")).toEqual([4, 6]);
+  });
+
+  it("not where a variable has the name", () => {
+    for (const body of [
+      "def a(hit)\nhit\nend",
+      "def a(hit = 1, *b)\nhit\nend",
+      "def a(hit:)\nhit\nend",
+      "def a(*hit)\nhit\nend",
+      "def a(&hit)\nhit\nend",
+      "def a\nhit = 1\nhit\nend",
+      "def a\nhit ||= 1\nhit\nend",
+      "def a\nb, (hit, *c) = 1\nhit\nend",
+      "def a\nb.each { |hit| hit }\nend",
+      "def a\nb.each { |(c, hit)| hit }\nend",
+      "def a\n->(hit) { hit }\nend",
+      "def a\nfor hit in b do hit end\nend",
+      "def a\nb\nrescue E => hit\nhit\nend",
+      "def a\ncase b\nin {hit:} then hit\nend\nend",
+      "def a\ncase b\nin [hit, *] then hit\nend\nend",
+      "def a\nb => hit\nhit\nend",
+      "def a\n/(?<hit>x)/ =~ b\nhit\nend",
+      "alias other hit",
+      "undef hit",
+    ])
+      expect(lines(body), body).toEqual([]);
+  });
+
+  it("a variable of one method is none of the next", () => {
+    expect(lines("def a\nhit = 1\nhit\nend\ndef b\nhit\nend")).toEqual([9]);
+  });
+
+  it("on the class around it, and what that takes from the file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-bare-class-"));
+    try {
+      const src = [
+        "module M", "  def shared; end", "end", // 1-3
+        "class A", "  def hit; end", "  def valid?; end", "end", // 4-7
+        "class B", "  include M", "  def hit; end", "  def valid?; end", // 8-11
+        "  def go", "    hit", "    valid?", "    shared", "  end", "end", // 12-17
+        "class C", "  def go", "    hit", "    shared", "  end", "end", "", // 18-23
+      ];
+      writeFileSync(join(dir, "a.rb"), src.join("\n"));
+      const local = scanRepo(dir);
+      const edges = buildSymbolGraph(local, importPairsFor(local))
+        .edges.filter((e) => e.kind === "calls")
+        .map((e) => `${e.from} -> ${e.to}`)
+        .sort();
+      expect(edges).toEqual(["a.rb#B/go -> a.rb#B/hit", "a.rb#B/go -> a.rb#B/valid?", "a.rb#B/go -> a.rb#M/shared"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a name the file does not declare may be anyone's: left out", () => {
+    expect(extractCode("a.rb", ".rb", "describe A do\n  let(:user) { 1 }\n  it { user }\nend\n").calls?.map((c) => c.name)).not.toContain("user");
+  });
+});
+
 // `list.include?(x)` is Array's. Ruby's own names reach a method of the repo
 // only through a receiver that names its class.
 describe("a Ruby call to a name the core classes answer to", () => {
