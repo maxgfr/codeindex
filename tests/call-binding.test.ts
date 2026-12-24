@@ -1508,6 +1508,23 @@ describe("a call keeps any name a declaration may have", () => {
   });
 });
 
+// A class local to a method is not reached from another file: not by its name,
+// and its methods not by theirs.
+it("a Java class local to a method has callers in its file only", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-local-"));
+  try {
+    const local = "package p;\nclass A {\n  int f() {\n    class L {\n      int solo() { return 1; }\n    }\n    return new L().solo();\n  }\n}\n";
+    writeFileSync(join(dir, "A.java"), local);
+    writeFileSync(join(dir, "B.java"), "package p;\nclass B {\n  int g(Object x) {\n    return x.solo();\n  }\n}\n");
+    const scan = scanRepo(dir);
+    const callers = buildCallerIndex(scan, importPairsFor(scan));
+    expect(callers.get("L")?.callers).toEqual([{ file: "A.java", line: 7 }]);
+    expect(callers.get("solo")?.callers).toEqual([{ file: "A.java", line: 7 }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // `list.include?(x)` is Array's. Ruby's own names reach a method of the repo
 // only through a receiver that names its class.
 describe("a Ruby call to a name the core classes answer to", () => {

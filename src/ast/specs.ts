@@ -81,6 +81,9 @@ export interface LangSpec {
   /** Declarations whose body names no parent: PHP's `namespace Foo { … }` holds
    * its functions and classes the way `namespace Foo;` above them does. */
   unscoped?: Set<string>;
+  /** Containers that hold executable code, whatever declares them: what a
+   * `val x = { … }` computes with is as local as a method's variables. */
+  codeBlocks?: Set<string>;
   /** Whether a container hides what it holds from every other file. */
   internalScope?: (node: TSNode, ext: string) => boolean;
   /** The names a statement declares local to its block, for a language where a
@@ -1076,7 +1079,11 @@ export const SPECS: Record<string, LangSpec> = {
       "program",
       // A record's components ARE its public accessors.
       "formal_parameters",
+      // A class, record, enum or interface may be local to a method.
+      "block",
+      "constructor_body",
     ]),
+    codeBlocks: new Set(["block", "constructor_body"]),
     exported: byPublicKeyword,
     imports: { import_declaration: "path" },
     calls: { method_invocation: "function", object_creation_expression: "constructor" },
@@ -1208,6 +1215,7 @@ export const SPECS: Record<string, LangSpec> = {
       // the type's surface.
       conversion_operator_declaration: "operator",
       destructor_declaration: "destructor",
+      local_function_statement: "function",
     },
     containers: new Set([
       "namespace_declaration",
@@ -1220,7 +1228,11 @@ export const SPECS: Record<string, LangSpec> = {
       "ERROR",
       // A positional record's parameters ARE its public properties.
       "parameter_list",
+      // Local functions, in a member or in a file's top-level statements.
+      "block",
+      "global_statement",
     ]),
+    codeBlocks: new Set(["block", "global_statement"]),
     exported: byPublicKeyword,
     calls: { invocation_expression: "function", object_creation_expression: "constructor" },
     kindFrom: {
@@ -1510,7 +1522,11 @@ export const SPECS: Record<string, LangSpec> = {
       "parameters",
       // The `def`s an `extension` block introduces hang directly off it.
       "extension_definition",
+      // Types and `def`s local to a method, in braces or indented.
+      "block",
+      "indented_block",
     ]),
+    codeBlocks: new Set(["block", "indented_block"]),
     parentFrom: {
       // `extension (queue: String) def shout` adds `shout` TO String. Without
       // this the def surfaced unparented, reading as a top-level `shout` — the

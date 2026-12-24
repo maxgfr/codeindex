@@ -845,7 +845,12 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
     }
     return found === undefined ? undefined : [found];
   };
-  const inFunction = (s: CodeSymbol): boolean => s.parent !== undefined && fnParentsOf(s.file).has(s.parent);
+  // A method of a class that is itself local to a function is as far away.
+  const inFunction = (s: CodeSymbol): boolean => {
+    if (s.parent === undefined) return false;
+    const functions = fnParentsOf(s.file);
+    return functions.has(s.parent) || (s.parentPath !== undefined && functions.size > 0 && s.parentPath.split("/").some((p) => functions.has(p)));
+  };
   const isMember = (s: CodeSymbol): boolean => s.parent !== undefined && !fnParentsOf(s.file).has(s.parent);
 
   // name → what another file can call by that name, per family. `exported`

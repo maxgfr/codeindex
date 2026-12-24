@@ -79,7 +79,7 @@ const MAX_WALK_DEPTH = 256;
 
 // Declaration kinds that stay worth indexing inside a function body. A `const`
 // there is a local; a `struct` there is a type someone can name.
-const NESTED_TYPE_KINDS = new Set(["class", "struct", "enum", "interface", "trait", "type", "record", "union"]);
+const NESTED_TYPE_KINDS = new Set(["class", "struct", "enum", "interface", "trait", "type", "record", "union", "object"]);
 
 // JS/TS node types an anonymous `export default` can wrap ("function" and
 // "class" are the expression forms; the _declaration forms cover grammars that
@@ -562,6 +562,7 @@ export function extractAst(
     const walkChildren = (container: TSNode, ctx: WalkCtx): void => {
       let sectionPublic = ctx.sectionPublic;
       const bareKind = spec.bareMembers?.[container.type];
+      if (!ctx.inFunctionBody && spec.codeBlocks?.has(container.type)) ctx = { ...ctx, inFunctionBody: true };
       // Each block opens a scope; `local x = …`, walked as a container, does not.
       if (spec.localNames && !spec.localNames(container).length) ctx = { ...ctx, locals: { names: new Set(), up: ctx.locals } };
       for (const c of container.namedChildren) {

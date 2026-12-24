@@ -145,7 +145,10 @@ export const SCHEMA_VERSION = 5;
 // part of a file its grammar cannot parse still gives its declarations; PHP's
 // `require` is read wherever it is code (`case require`, `RETURN require`), not
 // in a string or a shell command that quotes one.
-export const EXTRACTOR_VERSION = 30;
+// v31: what a method declares in its body is a symbol in Java and Scala (types,
+// Scala's `def`s) and C# (local functions, a file's top-level ones too), as in
+// the other languages.
+export const EXTRACTOR_VERSION = 31;
 
 // The receiver of a call made ON something that has no simple name: a literal,
 // a subscript, a parenthesised expression, the result of a constructor. It says

@@ -44,6 +44,22 @@ const HIT: Record<string, string[]> = {
   ".c": ["#ifdef X\n#else\nvoid hit(void) {}\n#endif\n", "#if X\n#elif Y\nvoid hit(void) {}\n#endif\n"],
   ".cpp": ["namespace { void hit() {} }\n", "namespace n { namespace { void hit() {} } }\n", "#ifdef X\n#else\nvoid hit() {}\n#endif\n"],
   ".py": ["for i in x:\n    def hit(): pass\n", "while x:\n    def hit(): pass\n"],
+  ".java": [
+    "class A { int f() { class hit {} return 1; } }\n",
+    "class A { int f() { record hit(int x) {} return 1; } }\n",
+    "class A { A() { enum hit { ONE } } }\n",
+    "class A { int f() { { interface hit { int z(); } } return 1; } }\n",
+    "class A { int f() { class L { int hit() { return 1; } } return 1; } }\n",
+  ],
+  // C# has no local types, but it has local functions.
+  ".cs": ["class A { int F() { int hit(int a) { return a; } return hit(1); } }\n", "int hit(int a) { return a; }\nhit(1);\n"],
+  ".scala": [
+    "object C {\n  def f() = {\n    class hit\n    1\n  }\n}\n",
+    "object C {\n  def f() = {\n    case class hit(x: Int)\n    1\n  }\n}\n",
+    "object C {\n  def f() = {\n    object hit { def z = 1 }\n    1\n  }\n}\n",
+    "object C {\n  def f() = {\n    trait L { def hit = 1 }\n    1\n  }\n}\n",
+    "object C:\n  def f() =\n    class hit\n    1\n",
+  ],
 };
 
 const extract = (ext: string, src: string) => extractAst("x" + ext, ext, src)!;
@@ -87,10 +103,29 @@ describe("a declaration inside a statement is indexed", () => {
   it("a local stays a local", () => {
     expect(extract(".cpp", "void f() {\n#ifdef X\n#else\n  int hit = 1;\n#endif\n}\n").symbols.map((s) => s.name)).toEqual(["f"]);
     expect(extract(".rb", "def f\n  if x\n    HIT = 1\n  end\nend\n").symbols.map((s) => s.name)).toEqual(["f"]);
+    expect(extract(".java", "class A { int f() { int hit = 1; class L { int g() { int hit = 2; return hit; } } return 1; } }\n").symbols.map((s) => s.name)).toEqual(["A", "f", "L", "g"]);
+    expect(extract(".cs", "class A { int F() { int hit = 1; const int b = 2; return hit; } }\n").symbols.map((s) => s.name)).toEqual(["A", "F"]);
+    expect(extract(".scala", "object C {\n  val x = {\n    val hit = 1\n    hit\n  }\n  def f() = {\n    val hit = 2\n    hit\n  }\n}\n").symbols.map((s) => s.name)).toEqual(["C", "x", "f"]);
   });
 
   const shown = (ext: string, src: string) =>
     extract(ext, src).symbols.map((s) => `${s.parent ? `${s.parent}.` : ""}${s.name}${s.exported ? "" : " (private)"}`);
+
+  it("a type or a function local to a method is not public, and names its owner", () => {
+    expect(shown(".java", "public class A { public int f() { class L { public int g() { return 1; } } return 1; } }\n")).toEqual([
+      "A",
+      "A.f",
+      "f.L (private)",
+      "L.g (private)",
+    ]);
+    expect(shown(".cs", "public class A { public int F() { int g() { return 1; } return g(); } }\n")).toEqual(["A", "A.F", "F.g (private)"]);
+    expect(shown(".scala", "object C {\n  def f() = {\n    class L { def g = 1 }\n    1\n  }\n}\n")).toEqual([
+      "C",
+      "C.f",
+      "f.L (private)",
+      "L.g (private)",
+    ]);
+  });
 
   it("a Ruby class factory keeps the methods beside a call in its block", () => {
     for (const open of ["Struct.new(:x) do", "Class.new(Base) do"])
