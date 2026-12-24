@@ -146,6 +146,10 @@ export interface ResolveContext {
   // The same memo for Python, same key: resolvePython also only reads the
   // importer's directory (relative base, enclosing roots).
   pyMemo?: Map<string, Resolution>;
+  // Go: the module enclosing an importing dir (null: none), and the resolution
+  // of an import path per such module, the only thing it depends on besides.
+  goHomeMemo?: Map<string, GoModule | null>;
+  goMemo?: Map<string, Resolution>;
   // C/C++: the file an include spec reaches through cIncludeRoots (null: none),
   // keyed by spec — that probe never looks at the including file.
   cRootMemo?: Map<string, string | null>;
@@ -1232,8 +1236,26 @@ function resolvePython(fromRel: string, spec: string, ctx: ResolveContext): Reso
   return { kind: "external" };
 }
 
+// Memoized: every import of every file otherwise compares its path with each
+// module of the repo, 41 of them in kubernetes, for the same few packages.
 function resolveGo(fromRel: string, spec: string, ctx: ResolveContext): Resolution {
   if (!ctx.goModules.length) return { kind: "external" };
+  const dir = fromRel.includes("/") ? posix.dirname(fromRel) : "";
+  const homes = (ctx.goHomeMemo ??= new Map());
+  let home = homes.get(dir);
+  if (home === undefined) {
+    // The nearest enclosing one: goModules is deepest-first.
+    home = ctx.goModules.find((g) => !g.dir || dir === g.dir || dir.startsWith(g.dir + "/")) ?? null;
+    homes.set(dir, home);
+  }
+  const key = (home ? home.dir : "\0") + "\0" + spec;
+  const memo = (ctx.goMemo ??= new Map());
+  let r = memo.get(key);
+  if (!r) memo.set(key, (r = resolveGoFrom(home, spec, ctx)));
+  return { ...r };
+}
+
+function resolveGoFrom(home: GoModule | null, spec: string, ctx: ResolveContext): Resolution {
   // Go imports a package (directory); resolve to the lexicographically-first
   // NON-test .go file in that dir as the representative node. A `_test.go` file
   // is not part of the package an importer links against — picking one (it
@@ -1245,8 +1267,6 @@ function resolveGo(fromRel: string, spec: string, ctx: ResolveContext): Resoluti
     const rep = inDir.find((f) => !f.endsWith("_test.go")) ?? inDir[0];
     return rep ? { kind: "resolved", target: rep } : { kind: "dangling", reason: "missing-package" };
   };
-  // The importing file's own module (nearest enclosing; goModules is deepest-first).
-  const home = ctx.goModules.find((g) => !g.dir || fromRel === g.dir || fromRel.startsWith(g.dir + "/"));
   // (i) The home module's `replace` directives rewrite the import path before
   // normal lookup — exactly the go toolchain's order.
   if (home) {
@@ -1261,7 +1281,7 @@ function resolveGo(fromRel: string, spec: string, ctx: ResolveContext): Resoluti
   // to win outright: from a repo whose root module is github.com/org/repo,
   // `github.com/org/repo/api/v2/types` dangled instead of reaching the nested
   // api/go.mod module github.com/org/repo/api/v2.
-  let owner: (typeof ctx.goModules)[number] | undefined;
+  let owner: GoModule | undefined;
   for (const g of ctx.goModules) {
     if (spec !== g.module && !spec.startsWith(g.module + "/")) continue;
     if (!owner || g.module.length > owner.module.length || (g.module.length === owner.module.length && g === home)) owner = g;
