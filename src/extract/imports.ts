@@ -513,6 +513,80 @@ export function maskBraced(src: string, lex: BracedLexis): string {
   return mask.done();
 }
 
+// Mask a Lua file's comments and strings: `--` lines, and what long brackets
+// (`[[ … ]]`, `[==[ … ]==]`) hold, a comment after `--` or a string.
+function maskLua(src: string): string {
+  const mask = new Mask(src);
+  const span = /--\[(=*)\[[^]*?(?:\]\1\]|$)|--[^\n]*|\[(=*)\[[^]*?(?:\]\2\]|$)|"(?:\\[^]|[^"\\\n])*"?|'(?:\\[^]|[^'\\\n])*'?/g;
+  for (const m of src.matchAll(span)) mask.blank(m.index, m.index + m[0].length);
+  return mask.done();
+}
+
+// Mask what a line-oriented language holds over several lines: Elixir's
+// `"""` heredocs (every @doc and @moduledoc), Ruby's `=begin … =end` comments
+// and `<<~TAG` heredocs. A line comment needs none: the statements read here
+// start their line.
+function maskBlocks(src: string, closerOf: (line: string) => RegExp | undefined): string {
+  const mask = new Mask(src);
+  const starts = [0];
+  for (let at = src.indexOf("\n"); at !== -1; at = src.indexOf("\n", at + 1)) starts.push(at + 1);
+  const lineAt = (i: number): string => src.slice(starts[i]!, starts[i + 1] ?? src.length).trimEnd();
+  const unclosed = new Set<string>(); // closers no later line holds
+  for (let i = 0; i < starts.length; i++) {
+    const closer = closerOf(lineAt(i));
+    if (!closer || unclosed.has(closer.source)) continue;
+    let end = i + 1;
+    while (end < starts.length && !closer.test(lineAt(end))) end++;
+    if (end === starts.length) unclosed.add(closer.source);
+    else {
+      mask.blank(starts[i + 1]!, starts[end]!);
+      i = end;
+    }
+  }
+  return mask.done();
+}
+const elixirCloser = (line: string): RegExp | undefined => {
+  const open = /^(?!\s*#).*("""|''')$/.exec(line);
+  return open ? new RegExp(`^\\s*${open[1]}`) : undefined;
+};
+const rubyCloser = (line: string): RegExp | undefined => {
+  if (/^=begin\b/.test(line)) return /^=end\b/;
+  const open = /^(?!\s*#).*?<<(?:[~-]?(?:(["'`])(?<quoted>\w+)\1|(?<name>[A-Z]\w*))|[~-](?<any>[a-z_]\w*))/.exec(line);
+  const tag = open && (open.groups!.quoted ?? open.groups!.name ?? open.groups!.any);
+  return tag ? new RegExp(`^\\s*${tag}$`) : undefined;
+};
+
+// What each language whose imports are read off the raw text can quote one in,
+// and how to blank it. `whole`: a block counts only once closed, so the text
+// after the last import is needed too.
+const BLOCK_COMMENT = /\/\*/;
+const COMMENT_OR_TEXT = /\/\*|"""|'''/;
+const QUOTING: Record<string, { opener: RegExp; mask: (src: string) => string; whole?: boolean }> = {
+  java: { opener: COMMENT_OR_TEXT, mask: (src) => maskBraced(src, { triple: true, squote: "char" }) },
+  csharp: { opener: COMMENT_OR_TEXT, mask: (src) => maskBraced(src, { triple: true, squote: "char" }) },
+  c: { opener: BLOCK_COMMENT, mask: (src) => maskBraced(src, { squote: "char" }) },
+  jvm: { opener: COMMENT_OR_TEXT, mask: (src) => maskBraced(src, { nested: true, triple: true, squote: "char" }) },
+  dart: { opener: COMMENT_OR_TEXT, mask: (src) => maskBraced(src, { nested: true, triple: true, squote: "string" }) },
+  rust: { opener: /\/\*|"/, mask: (src) => maskBraced(src, { nested: true, squote: "char", multiline: true, raw: "r" }) },
+  ruby: { opener: /^=begin\b|<</m, mask: (src) => maskBlocks(src, rubyCloser), whole: true },
+  elixir: { opener: /"""|'''/, mask: (src) => maskBlocks(src, elixirCloser), whole: true },
+  lua: { opener: /--|\[=*\[|["']/, mask: maskLua },
+};
+
+// The matches of `re` whose first word is code. Only the text up to the last
+// match is masked, and only when something can quote before it: imports sit at
+// the top of a file.
+function matchesInCode(re: RegExp, content: string, language: keyof typeof QUOTING): RegExpExecArray[] {
+  const all = [...content.matchAll(re)];
+  const last = all[all.length - 1];
+  if (!last) return all;
+  const { opener, mask, whole } = QUOTING[language]!;
+  const first = content.search(opener);
+  if (first === -1 || first > last.index) return all;
+  const code = mask(whole ? content : content.slice(0, last.index + last[0].length));
+  return all.filter((m) => code.charCodeAt(m.index + m[0].search(/\S/)) !== SPACE);
+}
+
 // --- per-language scans -----------------------------------------------------
 
 // JS/TS static import/export-from clause, matched STRUCTURALLY: optional
@@ -720,7 +794,6 @@ export function extractImports(ext: string, content: string): RawRef[] {
       if (single) hard(single[1]!);
     }
   } else if (ext === ".rs") {
-    let m: RegExpExecArray | null;
     // `#[path = "x.rs"] mod foo;` loads x.rs (relative to this file's dir)
     // instead of foo.rs, so it is emitted as `mod-path x.rs`; the plain
     // `mod foo` it would otherwise also yield names a file that is not there.
@@ -728,7 +801,7 @@ export function extractImports(ext: string, content: string): RawRef[] {
     const pathed = new Set<number>(); // end offsets of the `mod …;` statements taken here
     const pathRe =
       /#\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:(?:#\[[^\]]*\]|\/\/[^\n]*)\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*\s*;/g;
-    while ((m = pathRe.exec(content))) {
+    for (const m of matchesInCode(pathRe, content, "rust")) {
       hard(`mod-path ${m[1]}`);
       pathed.add(m.index + m[0].length);
     }
@@ -738,37 +811,34 @@ export function extractImports(ext: string, content: string): RawRef[] {
     // \s minus newlines): `^\s*` under /gm let each line start of a blank run
     // rescan the rest of it, 22 s for 100k blank lines ahead of a non-match.
     const modRe = /^[^\S\r\n]*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;/gm;
-    while ((m = modRe.exec(content))) if (!pathed.has(m.index + m[0].length)) hard(`mod ${m[1]}`);
+    for (const m of matchesInCode(modRe, content, "rust")) if (!pathed.has(m.index + m[0].length)) hard(`mod ${m[1]}`);
     // `use` paths, brace groups expanded. External crates (std, serde, …) are
     // filtered at resolve time, where the in-repo crate list lives.
     const useRe = /^[^\S\r\n]*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);/gm;
     let inline: ((at: number) => number) | undefined;
-    while ((m = useRe.exec(content))) {
+    for (const m of matchesInCode(useRe, content, "rust")) {
       const depth = m[1]!.includes("super") ? (inline ??= rustInlineDepth(content))(m.index) : 0;
       for (const p of expandUseGroups(m[1]!.trim())) hard(depth ? fromFileModule(p, depth) : p);
     }
   } else if (ext === ".java") {
     // `import com.a.b.C;` / `import static com.a.b.C.method;` — wildcards kept
     // as written; the resolver maps packages onto source roots.
-    let m: RegExpExecArray | null;
     const imp = /^[^\S\r\n]*import\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;/gm;
-    while ((m = imp.exec(content))) hard(m[1]!);
+    for (const m of matchesInCode(imp, content, "java")) hard(m[1]!);
   } else if (ext === ".rb" || ext === ".rake") {
     // `require_relative "x"` is relative to the file — emit it as a relative path
     // (leading "./") so the resolver resolves it against the file's dir. `require
     // "x"` is resolved against lib roots or is external (a gem).
-    let m: RegExpExecArray | null;
     const rel = /^[^\S\r\n]*require_relative\s+['"]([^'"]+)['"]/gm;
-    while ((m = rel.exec(content))) hard(relSpec(m[1]!));
+    for (const m of matchesInCode(rel, content, "ruby")) hard(relSpec(m[1]!));
     const req = /^[^\S\r\n]*require\s+['"]([^'"]+)['"]/gm;
-    while ((m = req.exec(content))) hard(m[1]!);
+    for (const m of matchesInCode(req, content, "ruby")) hard(m[1]!);
   } else if (C_CPP.has(ext)) {
     // Local `#include "foo.h"` — a real in-repo dependency. `<...>` is most often
     // a system or third-party header, and also how a library includes its own
     // `include/` directory: soft, brackets kept, for the resolver to tell.
-    let m: RegExpExecArray | null;
     const inc = /^[^\S\r\n]*#\s*include\s*(?:"([^"]+)"|(<[^>\r\n]+>))/gm;
-    while ((m = inc.exec(content))) {
+    for (const m of matchesInCode(inc, content, "c")) {
       if (m[1] !== undefined) hard(m[1]);
       else soft(m[2]!);
     }
@@ -808,23 +878,20 @@ export function extractImports(ext: string, content: string): RawRef[] {
     // `using Foo.Bar;` — a namespace import, resolved to files declaring that
     // namespace. `global::` only says that the name starts at the root. Skip
     // alias (`using X = ...`) and resource (`using (...)`) forms.
-    let m: RegExpExecArray | null;
     const using = /^[^\S\r\n]*(?:global\s+)?using\s+(?:static\s+)?(?:global\s*::\s*)?([A-Za-z_][\w.]*)\s*;/gm;
-    while ((m = using.exec(content))) hard(m[1]!);
+    for (const m of matchesInCode(using, content, "csharp")) hard(m[1]!);
   } else if (KOTLIN.has(ext)) {
     // `import a.b.C`, `import a.b.*`, `import a.b.C as D` — Java's dotted form
     // without the `;`, so .java/.kt/.scala share one resolver.
-    let m: RegExpExecArray | null;
     const imp = /^[ \t]*import[ \t]+([\w.`*]+)/gm;
-    while ((m = imp.exec(content))) {
+    for (const m of matchesInCode(imp, content, "jvm")) {
       const p = jvmPath(m[1]!);
       if (p) hard(p);
     }
   } else if (SCALA.has(ext)) {
     // `import a.B, c.D` holds several clauses; a selector group may wrap lines.
-    let m: RegExpExecArray | null;
     const imp = /^[ \t]*import[ \t]+((?:[^\n;{]|\{[^}]*\})+)/gm;
-    while ((m = imp.exec(content))) {
+    for (const m of matchesInCode(imp, content, "jvm")) {
       const out: string[] = [];
       let depth = 0;
       let cur = "";
@@ -844,15 +911,13 @@ export function extractImports(ext: string, content: string): RawRef[] {
     // another file). `part of` names the owning library back — the library's
     // own `part` already links the pair. URIs stay as written: `dart:` is the
     // SDK, `package:` is mapped onto pubspec.yaml names at resolve time.
-    let m: RegExpExecArray | null;
     const re = /^[ \t]*(?:import|export|part)[ \t]+(?:'([^'\n]+)'|"([^"\n]+)")/gm;
-    while ((m = re.exec(content))) hard(m[1] ?? m[2]!);
+    for (const m of matchesInCode(re, content, "dart")) hard(m[1] ?? m[2]!);
   } else if (ext === ".lua") {
     // `require("a.b")`, `require "a.b"`, `require 'a.b'`: a module name the
     // resolver maps onto package.path's `?.lua` and `?/init.lua`.
-    let m: RegExpExecArray | null;
     const re = /\brequire\s*\(?\s*['"]([\w-]+(?:[./][\w-]+)*)['"]/g;
-    while ((m = re.exec(content))) hard(m[1]!);
+    for (const m of matchesInCode(re, content, "lua")) hard(m[1]!);
   } else if (SHELL.has(ext)) {
     // `source f` / `. f`, at a line start or after `;`, `&&`, `||`, `then`, `do`.
     let m: RegExpExecArray | null;
@@ -865,9 +930,8 @@ export function extractImports(ext: string, content: string): RawRef[] {
     // `alias A.B`, `alias A.{B, C}`, `import A`, `require A`, `use A, opts` —
     // module names, resolved through the repo's defmodule index. `__MODULE__`
     // forms need the enclosing module and are skipped.
-    let m: RegExpExecArray | null;
     const re = /^[ \t]*(?:alias|import|require|use)[ \t]+([A-Z]\w*(?:\.[A-Z]\w*)*)(?:\.\{([^}]*)\})?/gm;
-    while ((m = re.exec(content))) {
+    for (const m of matchesInCode(re, content, "elixir")) {
       if (m[2] === undefined) {
         hard(m[1]!);
         continue;

@@ -426,3 +426,24 @@ describe("Rust `use` inside an inline module", () => {
     expect(importEdges(root)).toEqual(["src/lib.rs -> src/foo.rs"]);
   });
 });
+
+describe("imports quoted in comments and strings", () => {
+  const cases: [string, string, string[]][] = [
+    [".lua", '-- require("a")\n--[[ require("b")\nrequire("c") ]]\n--[==[ ]] require("d") ]==]\nlocal s = [[ require("e") ]]\nlocal t = "require(\'f\')"\nlocal m = require("real.one")\nlocal n = require "real.two"\n', ["real.one", "real.two"]],
+    [".ex", 'defmodule A do\n  @moduledoc """\n  Use it:\n\n      import Quoted\n      alias Quoted.{B, C}\n  """\n  alias Real.One\n  @doc ~S"""\n  use Quoted.Two\n  """\n  # comment """\n  use Real.Two\nend\n', ["Real.One", "Real.Two"]],
+    [".rb", 'require "one"\n=begin\nrequire_relative "off"\n=end\nx = <<~RUBY\n  require "quoted"\nRUBY\nclass << self\nend\nlist <<ITEM\nrequire_relative "two"\n', ["./two", "one"]],
+    [".c", '/*\n#include "off.h"\n*/\n#include "a.h" /* first */\nconst char *s = "/*";\n#include "b.h"\n', ["a.h", "b.h"]],
+    [".java", 'package p;\n/*\nimport q.Off;\n*/\nimport q.On;\nclass A { String s = """\nimport q.Text;\n"""; }\n', ["q.On"]],
+    [".kt", 'package p\n/* /* */\nimport q.Off\n*/\nimport q.On\nval s = """\nimport q.Text\n"""\n', ["q.On"]],
+    [".scala", "package p\n/*\nimport q.Off\n*/\nimport q.On\n", ["q.On"]],
+    [".cs", "/*\nusing Off;\n*/\nusing On;\n", ["On"]],
+    [".dart", "/*\nimport 'off.dart';\n*/\nimport 'on.dart';\nconst s = '''\nimport 'text.dart';\n''';\n", ["on.dart"]],
+    [".rs", '/*\nuse crate::off;\nmod off;\n*/\nuse crate::on;\nconst S: &str = "\nuse crate::text;\n";\nmod child;\n', ["mod child", "crate::on"]],
+  ];
+  for (const [ext, src, expected] of cases) {
+    it(`leaves them out of a ${ext} file`, () => {
+      expect(specs(ext, src)).toEqual(expected);
+      expect(specs(ext, src.replace(/\n/g, "\r\n"))).toEqual(expected);
+    });
+  }
+});
