@@ -5,14 +5,14 @@
 // CORRECT is not this engine's job. Reasons matter more than the number: every
 // point of the score is explained by one reason string carrying its numbers, so
 // a reviewer can disagree with a signal instead of with an opaque total.
-import { isAbsolute, posix, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import type { Graph, ModuleNode, SymbolIndex } from "./types.js";
 import type { RepoScan } from "./scan.js";
 import type { DiffFile, DiffSpec, Hunk } from "./git.js";
 import { NO_COMMITS_REF, emptyTreeId, isGitWorktree, resolveBaseRef, diffFiles, diffHunks, unstagedFiles, untrackedFiles } from "./git.js";
-import { buildResolveContext, resolveDocLink, resolveImport } from "./resolve.js";
+import { buildResolveContext, resolveDocLink, resolveImport, type ResolveContext } from "./resolve.js";
 import { byStr } from "./sort.js";
-import { IGNORE_DIRS, installedSkillFilter } from "./walk.js";
+import { IGNORE_DIRS, installedSkillFilter, readText } from "./walk.js";
 import { have, sh, slugify } from "./util.js";
 import { sha1 } from "./hash.js";
 import { closureOver, dependentsIndex, reverseClosure } from "./traverse.js";
@@ -169,19 +169,31 @@ function percentile(values: number[], mine: number): number {
   return smaller / (values.length - 1);
 }
 
+// Whether `from pkg import name` can still find `name` once pkg/name.py is gone:
+// the package's own file names it, or star-imports what may.
+function namedByPackage(from: string, ext: string, spec: string, root: string, ctx: ResolveContext): boolean {
+  const at = spec.lastIndexOf(".");
+  const pkg = resolveImport(from, ext, /^\.+$/.test(spec.slice(0, at + 1)) ? spec.slice(0, at + 1) : spec.slice(0, at), ctx);
+  if (pkg.kind !== "resolved") return false;
+  const text = readText(join(root, pkg.target));
+  return new RegExp(`\\b${spec.slice(at + 1)}\\b|\\bimport\\s*\\*|\\b__getattr__\\b`).test(text);
+}
+
 // Who still imports a file the diff removed (deleted, or the old side of a
 // rename). The worktree's graph cannot say directly — the file is gone, so the
-// importer's edge is now dangling with only its spec left. Putting the removed
-// paths back into a resolve context and re-resolving just the dangling specs
-// answers it for every language the resolver knows, with no language logic
-// here. Everything else about the context is the live scan's.
+// importer's edge is now dangling with only its spec left, or left no edge at
+// all: an absolute Python import that finds no file reads as a third-party one,
+// and a soft ref (`from pkg import name`) is only ever an edge to a file that
+// exists. Putting the removed paths back into a resolve context and
+// re-resolving the refs answers it for every language the resolver knows.
+// Everything else about the context is the live scan's.
 export function brokenImports(
   scan: RepoScan,
   graph: Graph,
   removed: { path: string; renamedTo?: string }[],
 ): BrokenImport[] {
   const dangling = graph.fileEdges.filter((e) => e.dangling && (e.kind === "import" || e.kind === "doc-link"));
-  if (!dangling.length || !removed.length) return [];
+  if (!removed.length) return [];
   const ctx = buildResolveContext(scan);
   const renamedTo = new Map<string, string | undefined>();
   for (const r of removed) {
@@ -198,14 +210,35 @@ export function brokenImports(
   if (!renamedTo.size) return [];
   const extOf = new Map(scan.files.map((f) => [f.rel, f.ext]));
   const out: BrokenImport[] = [];
+  const resolveRef = (from: string, ext: string, kind: BrokenImport["kind"], spec: string, within: ResolveContext) =>
+    kind === "doc-link" ? resolveDocLink(from, spec, within) : resolveImport(from, ext, spec, within);
+  const add = (from: string, kind: BrokenImport["kind"], spec: string, target: string): void => {
+    const to = renamedTo.get(target);
+    out.push({ from, spec, kind, target, ...(to !== undefined ? { renamedTo: to } : {}) });
+  };
+  const seen = new Set<string>();
   for (const e of dangling) {
     const ext = extOf.get(e.from);
     if (ext === undefined) continue;
     const kind = e.kind === "doc-link" ? "doc-link" : "import";
-    const r = kind === "doc-link" ? resolveDocLink(e.from, e.to, ctx) : resolveImport(e.from, ext, e.to, ctx);
-    if (r.kind !== "resolved" || !renamedTo.has(r.target)) continue;
-    const to = renamedTo.get(r.target);
-    out.push({ from: e.from, spec: e.to, kind, target: r.target, ...(to !== undefined ? { renamedTo: to } : {}) });
+    seen.add(`${e.from}\0${kind}\0${e.to}`);
+    const r = resolveRef(e.from, ext, kind, e.to, ctx);
+    if (r.kind === "resolved" && renamedTo.has(r.target)) add(e.from, kind, e.to, r.target);
+  }
+  // A context without the removed paths, built only once a ref needs it.
+  let live: ResolveContext | undefined;
+  for (const f of scan.files) {
+    for (const ref of f.refs) {
+      const key = `${f.rel}\0${ref.kind}\0${ref.spec}`;
+      if (seen.has(key)) continue;
+      const r = resolveRef(f.rel, f.ext, ref.kind, ref.spec, ctx);
+      if (r.kind !== "resolved" || !renamedTo.has(r.target)) continue;
+      seen.add(key);
+      live ??= buildResolveContext(scan);
+      if (resolveRef(f.rel, f.ext, ref.kind, ref.spec, live).kind === "resolved") continue;
+      if (ref.soft && f.lang === "python" && namedByPackage(f.rel, f.ext, ref.spec, scan.root, live)) continue;
+      add(f.rel, ref.kind, ref.spec, r.target);
+    }
   }
   return out.sort((a, b) => byStr(a.target, b.target) || byStr(a.from, b.from) || byStr(a.spec, b.spec));
 }

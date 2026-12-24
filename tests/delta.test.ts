@@ -125,6 +125,35 @@ describe("delta: importers of a removed file", () => {
     }
   });
 
+  // An absolute Python import that finds no file reads as a third-party one, and
+  // `from pkg import name` may name an attribute: neither leaves a dangling edge.
+  it("names the importers of a removed Python module, whichever way they import it", () => {
+    const root = repo({
+      "pkg/__init__.py": "from .kept import moved\n",
+      "pkg/kept.py": "moved = 1\n",
+      "pkg/victim.py": "x = 1\n",
+      "pkg/moved.py": "x = 1\n",
+      "pkg/main.py": "from . import victim\nfrom . import moved\n",
+      "app/a.py": "import pkg.victim\n",
+      "app/b.py": "from pkg.victim import x\n",
+      "app/c.py": "from pkg import victim, kept\nimport requests\n",
+    });
+    try {
+      rmSync(join(root, "pkg/victim.py"));
+      rmSync(join(root, "pkg/moved.py"));
+      const res = delta(root);
+      expect(res.broken.map((b) => `${b.from} ${b.spec} -> ${b.target}`)).toEqual([
+        "app/a.py pkg.victim -> pkg/victim.py",
+        "app/b.py pkg.victim -> pkg/victim.py",
+        "app/c.py pkg.victim -> pkg/victim.py",
+        "pkg/main.py .victim -> pkg/victim.py",
+      ]);
+      expect(res.modules.find((m) => m.slug === "pkg")!.reasons[0]).toMatch(/^removed pkg\/victim\.py is still imported by 4 files/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("re-resolves against the live scan: a removed path re-created in place breaks nothing", () => {
     const root = repo(HUB_REPO);
     try {
