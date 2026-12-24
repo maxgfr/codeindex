@@ -95,6 +95,18 @@ describe("new-language import resolution", () => {
     });
     expect(imp(edges, "Program.cs", "Services/Mailer.cs")).toBe(true);
   });
+
+  it("C#: resolves a using written from the global namespace", () => {
+    const edges = graphOf({
+      "Services/Mailer.cs": "namespace App.Services;\npublic class Mailer { public static void Send() {} }\n",
+      "A.cs": "using global::App.Services;\nclass A {}\n",
+      "B.cs": "global using global :: App.Services;\nclass B {}\n",
+      "C.cs": "using M = global::System.Text;\nusing global::System.Text;\nclass C {}\n",
+    });
+    expect(imp(edges, "A.cs", "Services/Mailer.cs")).toBe(true);
+    expect(imp(edges, "B.cs", "Services/Mailer.cs")).toBe(true);
+    expect(imp(edges, "C.cs", "Services/Mailer.cs")).toBe(false);
+  });
 });
 
 const specsOf = (rel: string, content: string): string[] =>

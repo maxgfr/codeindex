@@ -768,9 +768,10 @@ export function extractImports(ext: string, content: string): RawRef[] {
     }
   } else if (ext === ".cs") {
     // `using Foo.Bar;` — a namespace import, resolved to files declaring that
-    // namespace. Skip alias (`using X = ...`) and resource (`using (...)`) forms.
+    // namespace. `global::` only says that the name starts at the root. Skip
+    // alias (`using X = ...`) and resource (`using (...)`) forms.
     let m: RegExpExecArray | null;
-    const using = /^[^\S\r\n]*(?:global\s+)?using\s+(?:static\s+)?([A-Za-z_][\w.]*)\s*;/gm;
+    const using = /^[^\S\r\n]*(?:global\s+)?using\s+(?:static\s+)?(?:global\s*::\s*)?([A-Za-z_][\w.]*)\s*;/gm;
     while ((m = using.exec(content))) hard(m[1]!);
   } else if (KOTLIN.has(ext)) {
     // `import a.b.C`, `import a.b.*`, `import a.b.C as D` — Java's dotted form
