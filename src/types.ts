@@ -150,9 +150,9 @@ export const SCHEMA_VERSION = 5;
 // the other languages. `#include <x>` is a soft ref. A bare Ruby name that the
 // file declares and no variable has is a call (`normalize`, `save if ready`).
 // v32: the path of PHP's `include "l'été.php"` holds the other quote, or its own
-// escaped; it was cut there, and the next include was lost. C#'s
-// `using global::A.B;` is an import of A.B.
-export const EXTRACTOR_VERSION = 32;
+// escaped; it was cut there, and the next include was lost.
+// v33: C#'s `using global::A.B;` is an import of A.B.
+export const EXTRACTOR_VERSION = 33;
 
 // The receiver of a call made ON something that has no simple name: a literal,
 // a subscript, a parenthesised expression, the result of a constructor. It says

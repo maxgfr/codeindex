@@ -91,6 +91,8 @@ describe("persisted cache validation", () => {
   it("rejects incompatible schema/extractor versions", () => {
     expect(readCache({ ...cache(), schemaVersion: -1 })).toBeUndefined();
     expect(readCache({ ...cache(), extractorVersion: -1 })).toBeUndefined();
+    // Released, and its records hold no import for a C# `using global::A.B;`.
+    expect(readCache({ ...cache(), extractorVersion: 32 })).toBeUndefined();
   });
 });
 
