@@ -92,7 +92,8 @@ for (let i = 0; i < a.length; i++) {
   const c = cosine(a[i], b[i]);
   if (JSON.stringify(a[i]) === JSON.stringify(b[i])) identical++;
   if (!(c >= MIN_COSINE)) console.log(`MOVED ${c} (${i < TEXTS.length ? "batch" : "alone"}) ${JSON.stringify(TEXTS[i % TEXTS.length].slice(0, 60))}`);
-  if (!(c >= worst)) worst = c;
+  // NaN stays the lowest: nothing compares below it, and nothing makes up for it.
+  if (Number.isNaN(c) || c < worst) worst = c;
 }
 console.log(`${process.arch}: ${a.length} vectors, ${identical} identical, lowest cosine ${worst}`);
 if (a.length !== b.length || !(worst >= MIN_COSINE)) process.exit(1);

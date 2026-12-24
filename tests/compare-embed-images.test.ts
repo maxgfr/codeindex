@@ -47,6 +47,14 @@ describe.skipIf(process.platform === "win32")("compare-embed-images", () => {
     expect(status).toBe(0);
   });
 
+  it("fails when one text has a vector without a direction, whatever comes after it", async () => {
+    let asked = 0;
+    // The candidate answers after the reference: its first vector is all zeros.
+    const { status, output } = await compare((texts) => texts.map(() => (asked++ === 34 ? [0, 0] : [1, 1])));
+    expect(output).toContain("MOVED NaN");
+    expect(status).toBe(1);
+  });
+
   it.each([
     ["none", () => []],
     ["one missing", (texts: string[]) => texts.slice(1).map(() => [1])],
