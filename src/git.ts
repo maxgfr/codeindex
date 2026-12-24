@@ -377,6 +377,12 @@ function cUnquote(quoted: string): string {
   return Buffer.from(out).toString("utf8");
 }
 
+// Files whose worktree copy differs from the staged one.
+export function unstagedFiles(dir: string, onError?: OnGitError): Set<string> {
+  const res = worktreeDiff(dir, ["-z", "--no-renames", "--name-only"], onError);
+  return new Set(res?.stdout.split("\0").filter((p) => p.length > 0));
+}
+
 // Untracked (but not ignored) files — part of "the branch as it sits".
 export function untrackedFiles(dir: string, onError?: OnGitError): string[] {
   const res = sh("git", [...gitArgs(dir), "ls-files", "--others", "--exclude-standard", "-z"]);

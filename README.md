@@ -989,6 +989,8 @@ keeps the highest-scoring modules (and says it truncated), and
   `unindexed`.
 - **Before the first commit** there is no merge-base: every file (staged,
   with `--staged`) is reviewed as added, against the empty tree.
+- With `--staged`, a file that also has unstaged changes is listed without its
+  symbols: the staged lines are not those of the file on disk.
 - **A git command that fails is an error**, never an empty answer: when the
   changed files, their hunks, the untracked files or the configured filters
   cannot be read, there is no review.

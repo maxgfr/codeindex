@@ -9,7 +9,7 @@ import { isAbsolute, posix, relative, resolve, sep } from "node:path";
 import type { Graph, ModuleNode, SymbolIndex } from "./types.js";
 import type { RepoScan } from "./scan.js";
 import type { DiffFile, DiffSpec, Hunk } from "./git.js";
-import { NO_COMMITS_REF, emptyTreeId, isGitWorktree, resolveBaseRef, diffFiles, diffHunks, untrackedFiles } from "./git.js";
+import { NO_COMMITS_REF, emptyTreeId, isGitWorktree, resolveBaseRef, diffFiles, diffHunks, unstagedFiles, untrackedFiles } from "./git.js";
 import { buildResolveContext, resolveDocLink, resolveImport } from "./resolve.js";
 import { byStr } from "./sort.js";
 import { IGNORE_DIRS, installedSkillFilter } from "./walk.js";
@@ -220,6 +220,7 @@ export function computeDelta(
     files: DiffFile[];
     hunks: Map<string, Hunk[]>;
     base: DeltaResult["base"];
+    partlyStaged?: ReadonlySet<string>;
     notes?: string[];
     broken?: BrokenImport[];
   },
@@ -247,6 +248,7 @@ export function computeDelta(
   const deleted: string[] = [];
   const unindexed: string[] = [];
   const changes: DeltaChange[] = [];
+  const unattributed: string[] = [];
   for (const df of [...diff.files].sort((a, b) => byStr(a.path, b.path))) {
     const carry = {
       ...(df.oldPath !== undefined ? { oldPath: df.oldPath } : {}),
@@ -268,7 +270,10 @@ export function computeDelta(
     // the entire file as changed so its symbols are attributed.
     let hunks = diff.hunks.get(df.path) ?? [];
     if (!hunks.length && df.status === "added" && !df.binary) hunks = [{ start: 1, end: Math.max(node.lines, 1) }];
-    const syms = df.binary ? [] : symbolsInHunks(defsByFile.get(df.path) ?? [], hunks);
+    // No line of a staged copy says which symbol of the file on disk holds it.
+    const partly = !df.binary && diff.partlyStaged?.has(df.path) === true;
+    if (partly) unattributed.push(df.path);
+    const syms = df.binary || partly ? [] : symbolsInHunks(defsByFile.get(df.path) ?? [], hunks);
     changes.push({
       path: df.path,
       status: df.status,
@@ -277,6 +282,12 @@ export function computeDelta(
       hunks: hunks.map((h) => ({ start: h.start, end: h.end })),
       symbols: syms,
     });
+  }
+  if (unattributed.length) {
+    notes.push(
+      `${unattributed.length} staged file(s) also have unstaged changes (${unattributed.slice(0, 5).join(", ")}${unattributed.length > 5 ? ", …" : ""}) — ` +
+        "their changed symbols are not named; commit or stash the unstaged part to get them",
+    );
   }
 
   // Dangling imports leaving any changed indexed file — broken references the
@@ -529,6 +540,9 @@ export interface DeltaDiff {
   base: DeltaResult["base"];
   files: DiffFile[];
   hunks: Map<string, Hunk[]>;
+  // Staged files that have unstaged changes too: their hunks count the lines of
+  // the staged copy, the index those of the file on disk.
+  partlyStaged?: ReadonlySet<string>;
   notes: string[];
 }
 
@@ -591,7 +605,8 @@ export function readDeltaDiff(repo: string, opts: DeltaOptions = {}): DeltaDiff 
     }
   }
   const hunks = files.length && failed === undefined ? diffHunks(repo, spec, onError) : new Map<string, Hunk[]>();
-  return failed !== undefined ? { error: failed } : { base, files, hunks, notes };
+  const partlyStaged = opts.staged && files.length && failed === undefined ? unstagedFiles(repo, onError) : undefined;
+  return failed !== undefined ? { error: failed } : { base, files, hunks, ...(partlyStaged?.size ? { partlyStaged } : {}), notes };
 }
 
 // A review with nothing in it, answered without an index.

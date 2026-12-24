@@ -354,6 +354,25 @@ describe("delta: before the first commit, and the staged panel", () => {
     }
   });
 
+  it("names no symbol from the lines of a staged file that also has unstaged changes", () => {
+    const root = repo({ "a.ts": "export function alpha(): number {\n  return 1;\n}\n\nexport function beta(): number {\n  return 2;\n}\n", "b.ts": "export const b = 1;\n" });
+    try {
+      const beta = "export function alpha(): number {\n  return 1;\n}\n\nexport function beta(): number {\n  return 3;\n}\n";
+      write(root, { "a.ts": beta, "b.ts": "export const b = 2;\n" });
+      git(root, ["add", "-A"]);
+      const named = (r: DeltaResult) => r.changes.map((c) => [c.path, c.symbols.map((s) => s.name)]);
+      expect(named(delta(root, { staged: true }))).toEqual([["a.ts", ["beta"]], ["b.ts", ["b"]]]);
+      // The unstaged part puts gamma on the lines where the staged file holds beta.
+      write(root, { "a.ts": `export function gamma(): number {\n  let n = 0;\n  n += 1;\n  n += 2;\n  return n;\n}\n${beta}` });
+      const res = delta(root, { staged: true });
+      expect(named(res)).toEqual([["a.ts", []], ["b.ts", ["b"]]]);
+      expect(res.notes.join()).toMatch(/1 staged file\(s\) also have unstaged changes \(a\.ts\)/);
+      expect(delta(root).notes.join()).not.toMatch(/unstaged/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("says 'staged changes vs HEAD', not 'staged vs HEAD (merge-base …)'", () => {
     const root = repo(HUB_REPO);
     try {
