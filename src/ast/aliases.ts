@@ -24,7 +24,7 @@ function unquote(text: string): string {
   return text.replace(/^['"`]|['"`]$/g, "");
 }
 
-// JS/TS: `import d, { a as b } from "s"`, `import * as ns from "s"`, and the
+// JS/TS: `import d, { a as b, c } from "s"`, `import * as ns from "s"`, and the
 // module's own `export default X` (recorded as `default` → X, without `from`,
 // so a default import elsewhere can find the declaration it denotes).
 function readJs(node: TSNode, out: ImportAlias[]): void {
@@ -44,9 +44,9 @@ function readJs(node: TSNode, out: ImportAlias[]): void {
             if (spec.type !== "import_specifier") continue;
             const name = spec.childForFieldName("name")?.text;
             const alias = spec.childForFieldName("alias")?.text;
-            // An un-renamed specifier already reaches the call binder as
-            // FileRecord.importedNames; only a rename needs recording.
-            if (name && alias && alias !== name) out.push({ local: alias, name: unquote(name), from });
+            // Un-renamed as well: of two imported files that export `send`,
+            // only this says which one the file calls.
+            if (name) out.push({ local: alias ?? unquote(name), name: unquote(name), from });
           }
         }
       }

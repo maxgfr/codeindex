@@ -206,7 +206,10 @@ interface FileAliases {
   // when that module is outside the repo).
   // `external`: resolution said the module is outside the repo, rather than
   // failing to place it.
-  names: Map<string, { name: string; files: string[] | null; external?: boolean }>;
+  // `own`: a JS/TS import under the declaration's own name. Where its module
+  // does not visibly declare that name (a stub in front of the compiled files),
+  // the ordinary rules still look for it.
+  names: Map<string, { name: string; files: string[] | null; external?: boolean; own?: true }>;
 }
 const NO_ALIASES: FileAliases = { modules: new Map(), names: new Map() };
 
@@ -723,6 +726,11 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
           }
         }
         if (a.names.has(al.local)) continue;
+        if (al.name === al.local && familyOf(f.lang) === "js") {
+          if (t) a.names.set(al.local, { name: al.name, files: [t], own: true });
+          else if (isPackageOutside(al.from) && external(al.from)) a.names.set(al.local, { name: al.name, files: null, external: true });
+          continue;
+        }
         const name = al.name === "default" ? (t ? defaultOf(t) : undefined) ?? al.local : al.name;
         a.names.set(al.local, { name, files: t ? [t] : null, ...(t ? {} : { external: external(al.from) }) });
       }
@@ -734,7 +742,12 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
     return a;
   };
 
-  // A JS/TS record says which names a file imports, not from which module. When
+  // Whether a JS/TS specifier is a package's, and not one of the workspace's.
+  const isPackageOutside = (spec: string): boolean =>
+    /^(?:node|bun|npm|jsr|https?):/.test(spec) ||
+    (/^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/.test(spec) && !spec.startsWith(".") && !ctx!.workspacePackages.some((p) => spec === p.name || spec.startsWith(`${p.name}/`)));
+
+  // The regex tier says which names a file imports, not from which module. When
   // every module it cannot reach is a package of outside, a name none of the
   // others declares is one of theirs.
   const jsOutside = new Map<string, boolean>();
@@ -744,8 +757,7 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
     if (outside === undefined) {
       ctx ??= resolveContextFor(scan);
       const unplaced = f.refs.filter((r) => r.kind === "import" && resolveImport(f.rel, f.ext, r.spec, ctx!).kind !== "resolved");
-      const packages = ctx.workspacePackages;
-      outside = unplaced.length > 0 && unplaced.every((r) => /^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/.test(r.spec) && !r.spec.startsWith(".") && !packages.some((p) => r.spec === p.name || r.spec.startsWith(`${p.name}/`)));
+      outside = unplaced.length > 0 && unplaced.every((r) => isPackageOutside(r.spec));
       jsOutside.set(f.rel, outside);
     }
     return outside;
@@ -1551,8 +1563,10 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       // 2. What an import renames, and where it comes from.
       let restrict: string[] | null | undefined;
       let callee = name;
+      let ownName = false; // imported under its own name (FileAliases.own)
       if (shape === "bare") {
         const renamed = aliases.names.get(name);
+        ownName = renamed?.own === true;
         if (how.files) restrict = [...how.files];
         else if (renamed) ({ name: callee, files: restrict } = renamed);
       } else if (shape === "module") restrict = rustModules?.get(receiver!) ?? aliases.modules.get(receiver!);
@@ -1594,7 +1608,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
           // and Go state every export, so nothing does; a Python module also
           // gains attributes from star imports and assignments the extractor
           // never sees, so the ordinary rules below still get a say.
-          if (!recall && STRICT.has(family)) return null;
+          if (!recall && STRICT.has(family) && !ownName) return null;
         }
       }
 

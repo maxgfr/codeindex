@@ -1468,27 +1468,68 @@ describe("a bare PHP call reaches functions only", () => {
   });
 });
 
-describe("a declaration nested in a function", () => {
-  const edges = (files: Record<string, string>): string[] => {
-    const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-nested-"));
-    try {
-      for (const [rel, src] of Object.entries(files)) writeFileSync(join(dir, rel), src);
-      const local = scanRepo(dir);
-      return buildSymbolGraph(local, importPairsFor(local)).edges.filter((e) => e.kind === "calls").map((e) => `${e.from} -> ${e.to}`);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+// The call edges of a small repo of its own.
+function callEdges(files: Record<string, string>): string[] {
+  const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-edges-"));
+  try {
+    for (const [rel, src] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), src);
     }
-  };
+    const local = scanRepo(dir);
+    return buildSymbolGraph(local, importPairsFor(local)).edges.filter((e) => e.kind === "calls").map((e) => `${e.from} -> ${e.to}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("a JS/TS call of a name imported as it is", () => {
+  const send = "export function send() {}\n";
+
+  it("goes to the file the import names, not to a nearer one that exports the name too", () => {
+    expect(
+      callEdges({
+        "api.ts": send,
+        "src/util.ts": send,
+        "src/c.ts": 'import { send } from "../api";\nimport * as util from "./util";\nfunction go() { send(); }\nfunction other() { util.send(); }\n',
+      }),
+    ).toEqual(["src/c.ts#go -> api.ts#send", "src/c.ts#other -> src/util.ts#send"]);
+  });
+
+  it("goes nowhere when it comes from a package", () => {
+    expect(
+      callEdges({
+        "util.ts": "export interface Options { resolve(): void }\nexport const x = 1;\n",
+        "a.ts": 'import { resolve } from "node:path";\nimport { x } from "./util";\nfunction go() { resolve(x); }\n',
+      }),
+    ).toEqual([]);
+  });
+
+  it("is still found behind a barrel, and where the module named is a stub", () => {
+    expect(
+      callEdges({
+        "lib/send.ts": send,
+        "lib/index.ts": 'export * from "./send";\n',
+        "a.ts": 'import { send } from "./lib";\nfunction go() { send(); }\n',
+        "pkg/index.js": 'module.exports = require("./dist/x.js");\n',
+        "pkg/impl.js": "export function run() {}\n",
+        "b.js": 'import { run } from "./pkg/index.js";\nimport "./pkg/impl.js";\nfunction go() { run(); }\n',
+      }),
+    ).toEqual(["a.ts#go -> lib/send.ts#send", "b.js#go -> pkg/impl.js#run"]);
+  });
+});
+
+describe("a declaration nested in a function", () => {
 
   it("is called from inside that function only", () => {
     expect(
-      edges({
+      callEdges({
         "a.ts": "export function foo() {}\n",
         "b.ts": "import { foo } from './a';\nfunction first() {\n  function foo() {}\n  foo();\n}\nfunction second() {\n  foo();\n}\n",
       }),
     ).toEqual(["b.ts#first -> b.ts#first/foo", "b.ts#second -> a.ts#foo"]);
     expect(
-      edges({
+      callEdges({
         "a.py": "def foo():\n    pass\n",
         "b.py": "from a import foo\n\ndef first():\n    def foo():\n        pass\n    foo()\n\ndef second():\n    foo()\n",
       }),
@@ -1496,7 +1537,7 @@ describe("a declaration nested in a function", () => {
   });
 
   it("hides the file's own declaration of that name inside that function", () => {
-    expect(edges({ "a.ts": "function foo() {}\nfunction first() {\n  const foo = () => {};\n  foo();\n}\nfunction second() {\n  foo();\n}\n" })).toEqual([
+    expect(callEdges({ "a.ts": "function foo() {}\nfunction first() {\n  const foo = () => {};\n  foo();\n}\nfunction second() {\n  foo();\n}\n" })).toEqual([
       "a.ts#first -> a.ts#first/foo",
       "a.ts#second -> a.ts#foo",
     ]);

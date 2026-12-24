@@ -119,15 +119,17 @@ function resolveAll(scan: RepoScan, importPairs: Set<string>, ctx?: ResolveConte
       // C#'s `class Sub : A.Log` says where Log is, as an alias does.
       const said = r.within === undefined ? undefined : scope.csharpBase(f, r).files;
       const renamed = said ? { name: r.to, files: said } : aliases.names.get(r.to);
+      const own = renamed !== undefined && "own" in renamed; // imported under its own name
       const name = renamed?.name ?? r.to;
       const group = defs.get(name)?.get(family);
       if (!group) continue;
       let target: TypeDef | undefined;
-      if (renamed) {
+      if (renamed && !(own && group.byFile.has(f.rel))) {
         // The import says where the base comes from; outside the repo, nowhere.
         if (!renamed.files) continue;
         target = pickCandidate(f.rel, scope.within(group, [...renamed.files], name), scope.namespaceOf);
-      } else {
+      }
+      if (!renamed || (own && !target)) {
         // Prefer a candidate the file actually imports (or declares itself);
         // fall back to proximity.
         const imported = scope.reached(group, f, name);

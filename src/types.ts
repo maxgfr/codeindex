@@ -155,7 +155,8 @@ export const SCHEMA_VERSION = 5;
 // v34: a Rust `use super::x` inside an inline module is read from that module:
 // it named the file's parent, and is the file's own `x`. Imports quoted in the
 // comments and heredocs of ten more languages are no longer read. `mod child;`
-// inside `mod outer { … }` is `mod outer::child`.
+// inside `mod outer { … }` is `mod outer::child`. `importAliases` holds the JS/TS
+// named imports that keep their name.
 export const EXTRACTOR_VERSION = 34;
 
 // The receiver of a call made ON something that has no simple name: a literal,
@@ -327,7 +328,7 @@ export interface FileRecord {
   // import-evidence gate in call resolution.
   importedNames?: string[];
   // Import bindings that rename (cap 256, deduped, sorted by local, name,
-  // from): JS `{ a as b }` / default / namespace imports and the module's own
+  // from): JS default / namespace / named imports (renamed or not) and the module's own
   // `export default X`, Python module imports and `from m import a as b`, Go
   // package aliases, Rust, PHP and C# renames. AST tier only; absent when the
   // file has none.
