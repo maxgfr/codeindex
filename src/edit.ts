@@ -273,7 +273,10 @@ function outlineOf(rel: string, ext: string, text: string, record?: RepoScan["fi
 // and the current extraction then supplies its exact span.
 function relocate(sym: CodeSymbol, outline: Outline): CodeSymbol {
   const here = outline.symbols.filter((s) => s.name === sym.name && s.line === sym.line && !REFERENCE_KINDS.has(s.kind));
-  const found = here.find((s) => s.kind === sym.kind && s.parent === sym.parent) ?? here[0];
+  // The regex tier may not know the parent; another one is another declaration.
+  const found =
+    here.find((s) => s.kind === sym.kind && s.parent === sym.parent) ??
+    here.find((s) => s.parent === sym.parent || s.parent === undefined || sym.parent === undefined);
   if (!found) {
     throw new Error(`"${sym.name}" is no longer declared at ${sym.file}:${sym.line} — the file changed after it was indexed; re-scan and retry`);
   }

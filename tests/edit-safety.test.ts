@@ -133,6 +133,15 @@ describe("resolution", () => {
     expect(read(root, "x.ts")).toBe(edited);
   });
 
+  it("refuses a method that is another class's now, on the same line", () => {
+    const root = repo({ "x.ts": "export class A {\n  run() {\n    return 1;\n  }\n}\n" });
+    const scan = scanRepo(root);
+    const now = "export class B {\n  run() {\n    return 2;\n  }\n}\n";
+    writeFileSync(join(root, "x.ts"), now);
+    expect(() => replaceSymbolBody(scan, "A/run", "  run() {\n    return 3;\n  }")).toThrow(/no longer declared at x\.ts:2.*re-scan/);
+    expect(read(root, "x.ts")).toBe(now);
+  });
+
   it("inserts before a file's first declaration below its licence header, not above it", () => {
     const body = "export function first(): number {\n  return 1;\n}\n";
     for (const header of ["// Copyright 2026 Acme.\n// SPDX-License-Identifier: MIT\n", "/**\n * Copyright 2026 Acme.\n * Licensed under the MIT license.\n */\n"]) {
