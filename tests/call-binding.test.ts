@@ -1468,6 +1468,41 @@ describe("a bare PHP call reaches functions only", () => {
   });
 });
 
+describe("a declaration nested in a function", () => {
+  const edges = (files: Record<string, string>): string[] => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-call-binding-nested-"));
+    try {
+      for (const [rel, src] of Object.entries(files)) writeFileSync(join(dir, rel), src);
+      const local = scanRepo(dir);
+      return buildSymbolGraph(local, importPairsFor(local)).edges.filter((e) => e.kind === "calls").map((e) => `${e.from} -> ${e.to}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("is called from inside that function only", () => {
+    expect(
+      edges({
+        "a.ts": "export function foo() {}\n",
+        "b.ts": "import { foo } from './a';\nfunction first() {\n  function foo() {}\n  foo();\n}\nfunction second() {\n  foo();\n}\n",
+      }),
+    ).toEqual(["b.ts#first -> b.ts#first/foo", "b.ts#second -> a.ts#foo"]);
+    expect(
+      edges({
+        "a.py": "def foo():\n    pass\n",
+        "b.py": "from a import foo\n\ndef first():\n    def foo():\n        pass\n    foo()\n\ndef second():\n    foo()\n",
+      }),
+    ).toEqual(["b.py#first -> b.py#first/foo", "b.py#second -> a.py#foo"]);
+  });
+
+  it("hides the file's own declaration of that name inside that function", () => {
+    expect(edges({ "a.ts": "function foo() {}\nfunction first() {\n  const foo = () => {};\n  foo();\n}\nfunction second() {\n  foo();\n}\n" })).toEqual([
+      "a.ts#first -> a.ts#first/foo",
+      "a.ts#second -> a.ts#foo",
+    ]);
+  });
+});
+
 // A callee was recorded only when it was an ASCII word, so a declaration named
 // any other way had no callers at all.
 describe("a call keeps any name a declaration may have", () => {

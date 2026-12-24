@@ -57,6 +57,11 @@ const SHAPED = new Set(["go", "python"]);
 // class declares a method `app`.
 const BARE_IS_FREE = new Set([...SHAPED, "php"]);
 
+// Families where a declaration nested in a function exists inside it only. Not
+// PHP, whose nested `function f` is global once the outer one has run, nor
+// Ruby, whose nested `def` is the class's.
+const LEXICAL = new Set(["js", "python", "rust", "csharp", "kotlin", "scala", "swift", "dart"]);
+
 // Families where a capitalised receiver with no declared type is a TYPE by
 // convention (`Path(p).resolve()`, `Repo.find()`, `new TextEncoder().encode()`):
 // its call reaches that type's members or nothing. Not Go, where a capitalised
@@ -1042,6 +1047,42 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         ownTypes.add(s.parent!);
       } else if (!ownFree.has(s.name)) ownFree.set(s.name, s);
     }
+    // The declarations nested in a function, by name, with that function's lines
+    // (LEXICAL): a bare call sees one from inside only, and there it hides the
+    // file's own homonym and an import's.
+    type Nested = { inner: { def: CodeSymbol; from: number; to: number }[]; outer: CodeSymbol | null };
+    let nested: Map<string, Nested> | undefined;
+    const nestedOf = (name: string): Nested | undefined => {
+      if (nested) return nested.get(name);
+      nested = new Map();
+      const own = f.symbols.filter((s) => !REFERENCE_KINDS.has(s.kind) && !NOT_CALLABLE.has(s.kind));
+      const holders = new Map<string, CodeSymbol[]>();
+      for (const s of f.symbols) {
+        if (!fnParents.has(s.name) || s.endLine === undefined) continue;
+        const list = holders.get(s.name);
+        if (list) list.push(s);
+        else holders.set(s.name, [s]);
+      }
+      const inside = new Set<CodeSymbol>();
+      for (const s of own) {
+        if (s.parent === undefined || !fnParents.has(s.parent)) continue;
+        let holder: CodeSymbol | undefined;
+        for (const h of holders.get(s.parent) ?? []) {
+          if (h !== s && h.line <= s.line && h.endLine! >= (s.endLine ?? s.line) && (!holder || h.line >= holder.line)) holder = h;
+        }
+        if (!holder) continue; // its scope is not known: visible everywhere
+        inside.add(s);
+        const at = { def: s, from: holder.line, to: holder.endLine! };
+        const known = nested.get(s.name);
+        if (known) known.inner.push(at);
+        else nested.set(s.name, { inner: [at], outer: null });
+      }
+      for (const s of own) {
+        const known = nested.get(s.name);
+        if (known && !known.outer && !inside.has(s) && !(bareIsFree && isOwnMember(s))) known.outer = s;
+      }
+      return nested.get(name);
+    };
     let usable: CodeSymbol[] | undefined; // what a site's enclosing declaration may be
     let ownMemberOf: Map<string, CodeSymbol> | undefined; // `${parent}\0${name}`
     let ownTypeByLower: Map<string, string | null> | undefined;
@@ -1378,7 +1419,9 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       return reading("foreign", receiver, undefined, d?.type ?? aliases.names.get(receiver)?.name ?? receiver, d === undefined && namesType(receiver));
     };
 
-    const resolve = (name: string, how: Reading): Resolved | null => {
+    // `scoped`: what a bare call at one line sees of this file, where that
+    // depends on the line (null: nothing).
+    const resolve = (name: string, how: Reading, scoped?: CodeSymbol | null): Resolved | null => {
       const { shape, receiver, selfType, typeHint } = how;
       // The type a C# variable, property or cast is named after, and its bases.
       let named: Set<string> | undefined;
@@ -1480,7 +1523,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
         // Ruby's is on `self`: the method of the class around it, before the
         // one of that name in another class of the file.
         if (family === "ruby" && how.inside !== undefined) local = memberOf(how.inside, name);
-        local ??= bareIsFree ? ownFree.get(name) : ownAny.get(name);
+        local ??= scoped === undefined ? (bareIsFree ? ownFree.get(name) : ownAny.get(name)) : (scoped ?? undefined);
       }
       else if (shape === "self") {
         local = selfType !== undefined ? memberOf(selfType, name) : undefined;
@@ -1619,8 +1662,17 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       // alone (`(*self).replace(…)` reached a struct FIELD called `replace` in
       // another crate). Recall mode is the name-driven one, and still looks.
       if (how === UNNAMED && !recall) return undefined;
-      let r = how.results.get(c.name);
-      if (r === undefined) how.results.set(c.name, (r = resolve(c.name, how)));
+      let key = c.name;
+      let scoped: CodeSymbol | null | undefined;
+      const inner = fnParents.size && how.shape === "bare" && !recall && LEXICAL.has(family) ? nestedOf(c.name) : undefined;
+      if (inner) {
+        let from = 0; // of the innermost function around the call that declares it
+        scoped = inner.outer;
+        for (const n of inner.inner) if (c.line >= n.from && c.line <= n.to && n.from > from) (from = n.from), (scoped = n.def);
+        key = `${c.name}\u0000${scoped ? scoped.line : ""}`;
+      }
+      let r = how.results.get(key);
+      if (r === undefined) how.results.set(key, (r = resolve(c.name, how, scoped)));
       if (!r) return undefined;
       // A regex collector may re-match a declaration as a call to itself.
       if (r.local && r.hit.def.line === c.line) return undefined;
