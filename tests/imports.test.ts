@@ -385,3 +385,44 @@ describe("Go import scan", () => {
     expect(specs(".go", src)).toEqual(["fmt", "example.com/one", "os", "example.com/two"]);
   });
 });
+
+describe("Rust `use` inside an inline module", () => {
+  it("reads `super` from the module the `use` sits in", () => {
+    const src = [
+      "use super::shared;",
+      "/* mod off { */",
+      "pub fn parse() -> &'static str { \"mod quoted {\" }",
+      "#[cfg(test)]",
+      "mod tests {",
+      "    use super::{parse, Kind};",
+      "    use super::super::outer;",
+      "    use super::*;",
+      "    use crate::deep;",
+      "    mod inner {",
+      "        use super::super::parse;",
+      "        use super::super::super::up;",
+      "    }",
+      "}",
+      "use super::after;",
+    ].join("\n");
+    expect(specs(".rs", src)).toEqual([
+      "super::shared",
+      "self::parse",
+      "self::Kind",
+      "super::outer",
+      "self",
+      "crate::deep",
+      "super::up",
+      "super::after",
+    ]);
+  });
+
+  it("links no test block of a file to the file's parent module", () => {
+    const root = repo({
+      "Cargo.toml": '[package]\nname = "k"\nedition = "2021"\n',
+      "src/lib.rs": "mod foo;\npub fn go() {}\n",
+      "src/foo.rs": "pub fn a() {}\n\n#[cfg(test)]\nmod tests {\n    use super::{a, B};\n    use super::*;\n}\npub struct B;\n",
+    });
+    expect(importEdges(root)).toEqual(["src/lib.rs -> src/foo.rs"]);
+  });
+});

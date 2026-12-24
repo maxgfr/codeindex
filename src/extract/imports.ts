@@ -585,6 +585,42 @@ function relSpec(path: string): string {
   return /^\.\.?\//.test(path) ? path : "./" + path;
 }
 
+// How many inline `mod name { … }` blocks of a Rust file hold an offset, asked
+// in ascending order.
+function rustInlineDepth(content: string): (at: number) => number {
+  const head = /\bmod\s+[A-Za-z_]\w*\s*\{/g;
+  if (!head.test(content)) return () => 0;
+  const code = maskBraced(content, { nested: true, squote: "char", multiline: true, raw: "r" });
+  const opens = new Set<number>(); // the `{` of every inline module
+  head.lastIndex = 0;
+  while (head.exec(code)) opens.add(head.lastIndex - 1);
+  const stack: boolean[] = []; // the open braces: an inline module's, or another
+  let depth = 0;
+  let i = 0;
+  return (at) => {
+    for (; i < at; i++) {
+      const c = code.charCodeAt(i);
+      if (c === LBRACE) {
+        const mod = opens.has(i);
+        stack.push(mod);
+        if (mod) depth++;
+      } else if (c === RBRACE && stack.pop()) depth--;
+    }
+    return depth;
+  };
+}
+
+// A `use` path written `depth` inline modules down, as the file's own module
+// would write it: each of those modules takes one `super`, so the `super::parse`
+// of `mod tests { use super::parse; }` is this file's own `parse`.
+function fromFileModule(path: string, depth: number): string {
+  const segs = path.split("::").map((s) => s.trim());
+  let ups = 0;
+  while (segs[ups] === "super") ups++;
+  if (!ups) return path;
+  return ups > depth ? segs.slice(depth).join("::") : ["self", ...segs.slice(ups)].join("::");
+}
+
 export function extractImports(ext: string, content: string): RawRef[] {
   // spec → soft, in first-seen order. A hard ref for the same spec always wins
   // over a soft one, and is re-inserted at its own position so the hard refs
@@ -706,8 +742,10 @@ export function extractImports(ext: string, content: string): RawRef[] {
     // `use` paths, brace groups expanded. External crates (std, serde, …) are
     // filtered at resolve time, where the in-repo crate list lives.
     const useRe = /^[^\S\r\n]*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);/gm;
+    let inline: ((at: number) => number) | undefined;
     while ((m = useRe.exec(content))) {
-      for (const p of expandUseGroups(m[1]!.trim())) hard(p);
+      const depth = m[1]!.includes("super") ? (inline ??= rustInlineDepth(content))(m.index) : 0;
+      for (const p of expandUseGroups(m[1]!.trim())) hard(depth ? fromFileModule(p, depth) : p);
     }
   } else if (ext === ".java") {
     // `import com.a.b.C;` / `import static com.a.b.C.method;` — wildcards kept

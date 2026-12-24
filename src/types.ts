@@ -152,7 +152,9 @@ export const SCHEMA_VERSION = 5;
 // v32: the path of PHP's `include "l'été.php"` holds the other quote, or its own
 // escaped; it was cut there, and the next include was lost.
 // v33: C#'s `using global::A.B;` is an import of A.B.
-export const EXTRACTOR_VERSION = 33;
+// v34: a Rust `use super::x` inside an inline module is read from that module:
+// it named the file's parent, and is the file's own `x`.
+export const EXTRACTOR_VERSION = 34;
 
 // The receiver of a call made ON something that has no simple name: a literal,
 // a subscript, a parenthesised expression, the result of a constructor. It says
