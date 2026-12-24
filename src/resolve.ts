@@ -146,6 +146,9 @@ export interface ResolveContext {
   // The same memo for Python, same key: resolvePython also only reads the
   // importer's directory (relative base, enclosing roots).
   pyMemo?: Map<string, Resolution>;
+  // Absolute Python imports no root holds. Every root is probed whoever asks,
+  // so a miss is one for the whole repo; a hit depends on the importer's roots.
+  pyMisses?: Set<string>;
   // Go: the module enclosing an importing dir (null: none), and the resolution
   // of an import path per such module, the only thing it depends on besides.
   goHomeMemo?: Map<string, GoModule | null>;
@@ -1224,6 +1227,7 @@ function resolvePython(fromRel: string, spec: string, ctx: ResolveContext): Reso
   // importer go first, nearest first, so in a multi-project repo a file's own
   // project wins a top-level name two projects share; then every other root,
   // shortest first (pyRoots' order).
+  if (ctx.pyMisses?.has(spec)) return { kind: "external" };
   const enclosing: string[] = [];
   const others: string[] = [];
   for (const root of ctx.pyRoots) {
@@ -1233,6 +1237,7 @@ function resolvePython(fromRel: string, spec: string, ctx: ResolveContext): Reso
     const hit = probeModule(root, spec);
     if (hit) return { kind: "resolved", target: hit };
   }
+  (ctx.pyMisses ??= new Set()).add(spec);
   return { kind: "external" };
 }
 
