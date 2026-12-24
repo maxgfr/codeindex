@@ -16,7 +16,7 @@ import { resolveGrammarsPullTarget, pullGrammars } from "./ast/grammars-pull.js"
 import { buildArtifactsFromScan, type BuildIndexOptions, type IndexArtifacts } from "./pipeline.js";
 import { sha1 } from "./hash.js";
 import { renderGraphJson } from "./render/graph-json.js";
-import { renderSymbolsJson } from "./render/symbols-json.js";
+import { buildSymbolIndex, renderSymbolsJson } from "./render/symbols-json.js";
 import { renderScip } from "./render/scip.js";
 import { INDEX_ARTIFACTS, normalizeScope, scanPathFilter, scanSummary, scanWalkOptions, type RepoScan, type ScanSkip } from "./scan.js";
 import { skipHistogram, whyPath } from "./why.js";
@@ -59,7 +59,7 @@ import { findLiteralDuplications } from "./literals.js";
 import { symbolComplexity, riskHotspots } from "./complexity.js";
 import { renderMermaid } from "./viz.js";
 import { resolutionReport } from "./resolution.js";
-import { hierarchyFor, resolveContextFor, symbolGraphFor } from "./derived.js";
+import { hierarchyFor, resolveContextFor, symbolGraphFor, symbolRefsFor } from "./derived.js";
 import { EDGE_KINDS, dependencyPath, impactOf, neighborsOf } from "./traverse.js";
 import { deltaOfDiff, emptyDelta, formatDeltaPanel, readDeltaDiff } from "./delta.js";
 import { explainQuery } from "./bm25.js";
@@ -1553,7 +1553,13 @@ export async function runCli(rawArgv: string[]): Promise<void> {
   } else if (cmd === "graph") {
     emit((await readArtifactBytes("graph")) ?? renderGraphJson(await readGraph()), flags.out);
   } else if (cmd === "symbols") {
-    emit((await readArtifactBytes("symbols")) ?? renderSymbolsJson((await readArtifacts()).symbols), flags.out);
+    const bytes = await readArtifactBytes("symbols");
+    // Without one, the symbols need the scan alone: no graph, no centrality.
+    const build = async (): Promise<string> => {
+      const scan = await readScan();
+      return renderSymbolsJson(buildSymbolIndex(scan, symbolRefsFor(scan)));
+    };
+    emit(bytes ?? (await build()), flags.out);
   } else if (cmd === "scip") {
     const scan = await readScan();
     const bytes = renderScip(scan, { projectRoot: flags.projectRoot });
@@ -1697,7 +1703,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
     const opts = { depth: flags.depth, maxPaths: flags.limit };
     let result: unknown;
     if (flags.files) {
-      const { graph } = await readArtifacts();
+      const graph = await readGraph();
       const known = new Set(graph.files.map((f) => f.rel));
       const [a, b] = [from, to].map((arg) => {
         const rel = resolveFileArg(flags.repo, arg, (r) => known.has(r));
@@ -1994,7 +2000,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
     if (report.errors > 0) process.exitCode = 1; // the CI gate
   } else if (cmd === "workspaces") {
     const info = detectWorkspaces(flags.repo);
-    const check = flags.check ? checkWorkspaceDeps(info, (await readArtifacts()).graph) : undefined;
+    const check = flags.check ? checkWorkspaceDeps(info, await readGraph()) : undefined;
     emit(JSON.stringify(workspaceReport(info, check), null, 2) + "\n", flags.out);
     if (check && !check.ok) process.exitCode = 1; // the CI gate, like `rules`
   } else if (cmd === "churn") {
@@ -2018,7 +2024,7 @@ export async function runCli(rawArgv: string[]): Promise<void> {
   } else if (cmd === "coupling") {
     // The graph restricts pairs to indexed files (no deleted paths; the scope
     // flags apply) and says which pairs an edge already explains.
-    const { graph } = await readArtifacts();
+    const graph = await readGraph();
     const res = changeCoupling(flags.repo, {
       since: flags.since,
       graph,
