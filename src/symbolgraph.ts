@@ -42,7 +42,10 @@ const REFERENCE_KINDS = new Set(["reexport", "reexport-all", "default"]);
 export type SymbolEdgeKind = "calls" | "extends" | "implements" | "overrides";
 
 export interface SymbolNode {
-  /** Stable id: `file#Parent/name` for a member, `file#name` otherwise. */
+  /**
+   * Stable id: `file#Parent/name` for a member, `file#name` otherwise. The
+   * whole path (`file#Outer/Parent/name`) where the file has two such members.
+   */
   id: string;
   name: string;
   kind: string;
@@ -76,9 +79,39 @@ export function symbolId(s: Pick<CodeSymbol, "file" | "name" | "parent">): strin
   return s.parent ? `${s.file}#${s.parent}/${s.name}` : `${s.file}#${s.name}`;
 }
 
-function toNode(s: CodeSymbol): SymbolNode {
+// The short ids two declarations of different ancestors share, per symbol list
+// (`Inner/run` in A.Inner and in B.Inner). Undefined for nearly every file.
+const sharedIds = new WeakMap<readonly CodeSymbol[], Set<string> | null>();
+function sharedIdsOf(symbols: readonly CodeSymbol[]): Set<string> | null {
+  let shared = sharedIds.get(symbols);
+  if (shared !== undefined) return shared;
+  shared = null;
+  const pathOf = new Map<string, string>();
+  for (const s of symbols) {
+    if (s.parent === undefined || REFERENCE_KINDS.has(s.kind)) continue;
+    const id = symbolId(s);
+    const path = s.parentPath ?? s.parent;
+    const known = pathOf.get(id);
+    if (known === undefined) pathOf.set(id, path);
+    else if (known !== path) (shared ??= new Set()).add(id);
+  }
+  sharedIds.set(symbols, shared);
+  return shared;
+}
+
+/**
+ * The id of one of a file's `symbols` as every answer prints it: `symbolId`,
+ * or the whole path (`file#A/Inner/run`) where that id would name declarations
+ * of two different parents.
+ */
+export function symbolIdIn(symbols: readonly CodeSymbol[], s: CodeSymbol): string {
+  const id = symbolId(s);
+  return s.parentPath !== undefined && sharedIdsOf(symbols)?.has(id) ? `${s.file}#${s.parentPath}/${s.name}` : id;
+}
+
+function toNode(s: CodeSymbol, id: string): SymbolNode {
   return {
-    id: symbolId(s),
+    id,
     name: s.name,
     kind: s.kind,
     file: s.file,
@@ -103,13 +136,16 @@ export function buildSymbolGraph(scan: RepoScan, importPairs: Set<string>): Symb
   // Per-file symbol lists, filtered once and reused for every call site in that
   // file (the reason enclosingAmong is factored out of enclosingSymbol).
   const perFile = new Map<string, CodeSymbol[]>();
+  const symbolsOf = new Map(scan.files.map((f) => [f.rel, f.symbols]));
+  const idOf = (s: CodeSymbol): string => symbolIdIn(symbolsOf.get(s.file) ?? [], s);
 
   for (const f of scan.files) {
     const usable: CodeSymbol[] = [];
     for (const s of f.symbols) {
       if (REFERENCE_KINDS.has(s.kind)) continue;
       usable.push(s);
-      nodes.set(symbolId(s), toNode(s));
+      const id = idOf(s);
+      nodes.set(id, toNode(s, id));
     }
     perFile.set(f.rel, usable);
   }
@@ -137,7 +173,7 @@ export function buildSymbolGraph(scan: RepoScan, importPairs: Set<string>): Symb
       const caller = enclosingAmong(own, c.line);
       if (!caller) continue; // a call at file scope has no symbol to attribute it to
       const hit = bind(c, caller);
-      if (hit) add(symbolId(caller), symbolId(hit.def), "calls");
+      if (hit) add(idOf(caller), idOf(hit.def), "calls");
     }
   }
 
@@ -160,7 +196,7 @@ export function buildSymbolGraph(scan: RepoScan, importPairs: Set<string>): Symb
   }
 
   // --- overrides: method → the supertype method it replaces -----------------
-  for (const { sub, sup } of overridePairs(scan, relations)) add(symbolId(sub), symbolId(sup), "overrides");
+  for (const { sub, sup } of overridePairs(scan, relations)) add(idOf(sub), idOf(sup), "overrides");
 
   const edges = [...agg.values()].sort(
     (a, b) => byStr(a.from, b.from) || byStr(a.kind, b.kind) || byStr(a.to, b.to),
@@ -269,17 +305,20 @@ const MAX_DEPTH = 5;
 const MAX_NODES = 400;
 
 // The nodes a symbol ref names (src/symref.ts): an exact id, else the first
-// reading that matches any node. Ids carry the IMMEDIATE parent only
-// (`file#Parent/name`), so a longer `Outer/Parent/name` path is checked on its
-// last segment.
+// reading that matches any node. An id carries the IMMEDIATE parent only
+// (`file#Parent/name`), and a longer `Outer/Parent/name` path is checked on its
+// last segment; one that carries the whole path answers to any end of it.
 function rootIdsFor(graph: SymbolGraph, ref: string): string[] {
   if (graph.nodes.has(ref)) return [ref];
   for (const reading of symbolRefReadings(ref)) {
-    const parent = reading.parent?.slice(reading.parent.lastIndexOf("/") + 1);
+    const asked = reading.parent;
+    const last = asked?.slice(asked.lastIndexOf("/") + 1);
     const ids = (graph.byName.get(reading.name) ?? []).filter((id) => {
       const n = graph.nodes.get(id)!;
       if (reading.file !== undefined && n.file !== reading.file) return false;
-      return parent === undefined || id === `${n.file}#${parent}/${n.name}`;
+      if (asked === undefined) return true;
+      const path = id.slice(n.file.length + 1, -n.name.length - 1);
+      return path === last || path === asked || path.endsWith(`/${asked}`);
     });
     if (ids.length) return ids;
   }

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scanRepo } from "../src/scan.js";
 import { computeImportPairs } from "../src/callers.js";
+import { symbolAt } from "../src/query.js";
 import { buildSymbolGraph, neighborhood, symbolId } from "../src/symbolgraph.js";
 
 function repoWith(files: Record<string, string>): string {
@@ -191,6 +192,23 @@ describe("symbolId", () => {
   it("qualifies a member and leaves a top-level symbol bare", () => {
     expect(symbolId({ file: "a.ts", name: "run", parent: "A" })).toBe("a.ts#A/run");
     expect(symbolId({ file: "a.ts", name: "run" })).toBe("a.ts#run");
+  });
+});
+
+describe("two members of one name under parents of one name", () => {
+  it("are two nodes, each with its own calls, found by the short path or the whole one", () => {
+    const root = mkdtempSync(join(tmpdir(), "ci-symgraph-nested-"));
+    const cls = (outer: string, callee: string) => `class ${outer}:\n    class Inner:\n        def run(self):\n            ${callee}()\n\n`;
+    writeFileSync(join(root, "a.py"), `def left(): pass\n\ndef right(): pass\n\n${cls("A", "left")}${cls("B", "right")}`);
+    const scan = scanRepo(root);
+    const graph = buildSymbolGraph(scan, computeImportPairs(scan));
+    expect(graph.edges.map((e) => `${e.from} -> ${e.to}`)).toEqual(["a.py#A/Inner/run -> a.py#left", "a.py#B/Inner/run -> a.py#right"]);
+    const roots = (ref: string) => neighborhood(graph, ref).root.map((n) => n.id);
+    for (const ref of ["run", "Inner/run", "a.py#Inner/run"]) expect(roots(ref)).toEqual(["a.py#A/Inner/run", "a.py#B/Inner/run"]);
+    for (const ref of ["B/Inner/run", "a.py#B/Inner/run"]) expect(roots(ref)).toEqual(["a.py#B/Inner/run"]);
+    // Every other answer that prints an id prints the same one.
+    expect(symbolAt(scan, "a.py", 13)?.symbol?.id).toBe("a.py#B/Inner/run");
+    expect(symbolAt(scan, "a.py", 13)?.enclosing).toEqual(["a.py#B", "a.py#B/Inner"]);
   });
 });
 

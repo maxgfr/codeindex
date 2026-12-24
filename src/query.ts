@@ -12,7 +12,7 @@ import { enclosingAmong, rawCallerSitesFor, type CallerEntry, type CallerIndex, 
 import { callerIndexFor, fileByRelFor, identSetsFor, symbolsByNameFor, uniqueDefsFor } from "./derived.js";
 import { byStr } from "./sort.js";
 import { refMatches, symbolRefReadings, type SymbolRef } from "./symref.js";
-import { symbolId } from "./symbolgraph.js";
+import { symbolIdIn } from "./symbolgraph.js";
 
 const REFERENCE_KINDS = new Set(["reexport", "reexport-all", "default"]);
 
@@ -63,8 +63,8 @@ export function symbolAt(scan: RepoScan, rel: string, line: number): SymbolAt | 
   const enclosing = f.symbols
     .filter((s) => s !== inner && !REFERENCE_KINDS.has(s.kind) && s.endLine !== undefined && s.line <= inner.line && s.endLine >= reach)
     .sort((a, b) => a.line - b.line || b.endLine! - a.endLine! || byStr(a.name, b.name))
-    .map(symbolId);
-  const id = symbolId(inner);
+    .map((s) => symbolIdIn(f.symbols, s));
+  const id = symbolIdIn(f.symbols, inner);
   return {
     file: rel,
     line,
@@ -84,8 +84,9 @@ export function withCallerIds<T extends CallerEntry>(scan: RepoScan, entry: T): 
   return {
     ...entry,
     callers: entry.callers.map((c) => {
-      const s = enclosingAmong(byRel.get(c.file)?.symbols ?? [], c.line);
-      return s ? { ...c, caller: symbolId(s) } : { ...c };
+      const symbols = byRel.get(c.file)?.symbols ?? [];
+      const s = enclosingAmong(symbols, c.line);
+      return s ? { ...c, caller: symbolIdIn(symbols, s) } : { ...c };
     }),
   };
 }
