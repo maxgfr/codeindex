@@ -788,7 +788,7 @@ function runSearch(scan: RepoScan, query: string, opts: SearchOptions = {}): Exp
     .slice(0, opts.limit ?? DEFAULT_LIMIT)
     .map(resultOf);
 
-  return { results: kept, explain: explainOf(query, terms, df, fuzzyCandidates, kept, keep) };
+  return { results: kept, explain: explainOf(query, terms, docs, df, fuzzyCandidates, kept, keep) };
 }
 
 /** A scored document, before it is dressed as a result. */
@@ -840,12 +840,13 @@ function resultOf({ d, score, matched, matchedFields, symbolTerms, fuzzyHit }: S
 /**
  * Turn what the scoring pass already knew into a verdict a caller can act on.
  *
- * Reads only values the pass computed anyway — no second scan, no second index
+ * Reads only what the pass had at hand — no second scan, no second index
  * build — which is why diagnostics are always on rather than opt-in.
  */
 function explainOf(
   query: string,
   terms: string[],
+  docs: readonly Doc[],
   df: Map<string, number>,
   fuzzyCandidates: Map<string, FuzzyCandidate[]>,
   kept: SearchResult[],
@@ -871,9 +872,9 @@ function explainOf(
   // that answers "does the thing I typed exist", and it is precisely the one
   // that vanishes without trace when it matches nothing.
   // A QUALIFIED name (`README.qqqzzzmissing`, `pkg::Type`, `a/b`) is one
-  // token of several parts, and exists only if every part does: its first
-  // part alone used to stand for it, and `README.qqqzzzmissing` read as a
-  // match on README. The rarest part decides.
+  // token of several parts, and exists only where one file holds them all: its
+  // first part alone used to stand for it, and `README.qqqzzzmissing` read as a
+  // match on README.
   // Not for CJK: an unspaced run is a word or a whole sentence and nothing
   // tells which, so its bigrams are not the parts of one name — `如何计算遣散费`
   // is not missing because the repo never writes `如何` ("how").
@@ -882,7 +883,7 @@ function explainOf(
   const wholeIdentifier = !single || !terms.length
     ? undefined
     : parts.length > 1
-      ? { term: query.trim(), df: Math.min(...parts.map((t) => df.get(t) ?? 0)) }
+      ? { term: query.trim(), df: docs.filter((d) => parts.every((t) => d.all.has(t))).length }
       : { term: terms[0]!, df: df.get(terms[0]!) ?? 0 };
 
   const bridgedOnlyResults = kept.filter((r) => r.bridgedOnly).length;

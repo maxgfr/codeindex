@@ -131,6 +131,15 @@ describe("references and search", () => {
     expect(explain.verdict).toBe("weak");
   });
 
+  it("a qualified name whose parts never meet in one file is not there", () => {
+    const root = repo({ "alpha.ts": "export function first() {}\n", "omega.ts": "export function last() {}\nexport function other() {}\n" });
+    const { explain } = explainQuery(scanRepo(root), "first.last");
+    expect(explain.wholeIdentifier).toEqual({ term: "first.last", df: 0 });
+    expect(explain.verdict).toBe("weak");
+    expect(explain.note).toContain("match only its parts (first, last)");
+    expect(explainQuery(scanRepo(root), "other.last").explain).toMatchObject({ wholeIdentifier: { df: 1 }, verdict: "match" });
+  });
+
   it("a trigram bridge scoring exactly 0.9 is labelled trigram, not stem", () => {
     const root = repo({ "src/a.ts": "export const xxxyxxzxz = 1;\n" });
     const { explain } = explainQuery(scanRepo(root), "xxxyxxz");
