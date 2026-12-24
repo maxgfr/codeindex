@@ -710,3 +710,26 @@ describe("manifests that parse to something else than their shape", () => {
     expect(c.warnings).toHaveLength(3);
   });
 });
+
+describe("tsconfig inheritance read once", () => {
+  it("reads each shared base once and warns once, however many ways lead to it", () => {
+    const files: Record<string, string> = { "tsconfig.json": '{ "extends": "./c0.json" }', "a.ts": "" };
+    for (let i = 0; i < 22; i++) files[`c${i}.json`] = `{ "extends": ["./c${i + 1}.json", "./c${i + 1}.json"] }`;
+    files["c22.json"] = '{ "extends": "./gone.json", "compilerOptions": { "paths": { "@x": ["./a.ts"] } } }';
+    const start = performance.now();
+    const c = scratchCtx(files);
+    expect(performance.now() - start).toBeLessThan(3000);
+    expect(c.warnings).toEqual(['c22.json extends "./gone.json" which is missing — its path aliases were ignored']);
+    expect(resolveImport("a.ts", ".ts", "@x", c)).toEqual({ kind: "resolved", target: "a.ts" });
+  });
+
+  it("keeps what a config in a cycle inherits, whichever config is asked first", () => {
+    const c = scratchCtx({
+      "a/tsconfig.json": '{ "extends": "../b/tsconfig.json" }',
+      "b/tsconfig.json": '{ "extends": ["../a/tsconfig.json", "../base.json"] }',
+      "base.json": '{ "compilerOptions": { "paths": { "@x": ["./x.ts"] } } }',
+      "x.ts": "",
+    });
+    for (const from of ["a/m.ts", "b/m.ts"]) expect(resolveImport(from, ".ts", "@x", c)).toEqual({ kind: "resolved", target: "x.ts" });
+  });
+});

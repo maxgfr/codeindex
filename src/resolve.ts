@@ -379,6 +379,10 @@ const CONFIG_DIR = "${configDir}";
 // visit of base is no cycle, and returning nothing there kept a's paths where
 // tsc lets b's inherited ones win. A missing relative base is surfaced as a
 // warning.
+//
+// `known` keeps what each config comes to, so a base shared by many is read
+// once: a chain of ten, each extending the next twice, was read 512 times. A
+// result a cycle cut short depends on where the chain began, and is not kept.
 function readTsConfig(
   root: string,
   fileSet: Set<string>,
@@ -386,11 +390,19 @@ function readTsConfig(
   warnings: string[],
   seen: Set<string>,
   packages: WorkspacePackage[],
+  known: { configs: Map<string, TsEffective | undefined>; cuts: number },
 ): TsEffective | undefined {
-  if (seen.has(rel)) return undefined;
+  if (known.configs.has(rel)) return known.configs.get(rel);
+  if (seen.has(rel)) {
+    known.cuts++;
+    return undefined;
+  }
   seen.add(rel);
+  const cuts = known.cuts;
   try {
-    return readTsConfigOnce(root, fileSet, rel, warnings, seen, packages);
+    const eff = readTsConfigOnce(root, fileSet, rel, warnings, seen, packages, known);
+    if (known.cuts === cuts) known.configs.set(rel, eff);
+    return eff;
   } finally {
     seen.delete(rel);
   }
@@ -403,6 +415,7 @@ function readTsConfigOnce(
   warnings: string[],
   seen: Set<string>,
   packages: WorkspacePackage[],
+  known: { configs: Map<string, TsEffective | undefined>; cuts: number },
 ): TsEffective | undefined {
   const cfg = parseManifest(readText(join(root, rel))) as
     | { compilerOptions?: { baseUrl?: string; paths?: Record<string, string[]> }; extends?: string | string[] }
@@ -421,7 +434,7 @@ function readTsConfigOnce(
       if (/^\.\.?\//.test(ext)) warnings.push(`${rel} extends "${ext}" which is missing — its path aliases were ignored`);
       continue; // bare specifiers (node_modules tooling bases) carry no repo paths
     }
-    const inherited = readTsConfig(root, fileSet, baseRel, warnings, seen, packages);
+    const inherited = readTsConfig(root, fileSet, baseRel, warnings, seen, packages, known);
     if (inherited?.baseUrl !== undefined) {
       eff.baseUrl = inherited.baseUrl;
       eff.baseUrlDir = inherited.baseUrlDir;
@@ -763,6 +776,7 @@ export function buildResolveContext(scan: RepoScan): ResolveContext {
   // resolve. An import resolves against the nearest enclosing config. Unparseable
   // or missing configs surface as build warnings rather than vanishing silently.
   const tsConfigs: TsConfigScope[] = [];
+  const known = { configs: new Map<string, TsEffective | undefined>(), cuts: 0 };
   for (const rel of fileSet) {
     const base = rel.slice(rel.lastIndexOf("/") + 1);
     // Nx-style repos often have NO root tsconfig.json — only a tsconfig.base.json
@@ -772,7 +786,7 @@ export function buildResolveContext(scan: RepoScan): ResolveContext {
     const isRootBase = rel === "tsconfig.base.json";
     if (base !== "tsconfig.json" && base !== "jsconfig.json" && !isRootBase) continue;
     const dir = rel.includes("/") ? posix.dirname(rel) : "";
-    const eff = readTsConfig(scan.root, fileSet, rel, warnings, new Set<string>(), workspacePackages);
+    const eff = readTsConfig(scan.root, fileSet, rel, warnings, new Set<string>(), workspacePackages, known);
     // A config contributes when it declares aliases OR a baseUrl: CRA/Next.js
     // style `"baseUrl": "src"` with no `paths` is how `import "components/Card"`
     // resolves, and dropping it lost every such import without a trace.
