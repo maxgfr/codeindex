@@ -118,6 +118,23 @@ const NAMED_IMPORTS = new Set(["rust", "java", "kotlin", "scala", "python", "php
 const JVM = new Set(["java", "kotlin", "scala"]);
 // The crates every Rust file has, unless the repo is theirs.
 const RUST_STD = new Set(["std", "core", "alloc"]);
+// Python's standard library, by top-level module (3.8 to 3.15).
+const PYTHON_STD = new Set(
+  ("abc aifc annotationlib argparse array ast asynchat asyncio asyncore atexit audioop base64 bdb binascii bisect builtins " +
+  "bz2 cProfile calendar cgi cgitb chunk cmath cmd code codecs codeop collections colorsys compileall compression " +
+  "concurrent configparser contextlib contextvars copy copyreg crypt csv ctypes curses dataclasses datetime dbm decimal " +
+  "difflib dis distutils doctest email encodings ensurepip enum errno faulthandler fcntl filecmp fileinput fnmatch " +
+  "fractions ftplib functools gc genericpath getopt getpass gettext glob graphlib grp gzip hashlib heapq hmac html http " +
+  "imaplib imghdr imp importlib inspect io ipaddress itertools json keyword lib2to3 linecache locale logging lzma mailbox " +
+  "mailcap marshal math mimetypes mmap modulefinder msilib msvcrt multiprocessing netrc nis nntplib ntpath nturl2path " +
+  "numbers opcode operator optparse os ossaudiodev pathlib pdb pickle pickletools pipes pkgutil platform plistlib poplib " +
+  "posix posixpath pprint profile profiling pstats pty pwd py_compile pyclbr pydoc pydoc_data pyexpat queue quopri random " +
+  "re readline reprlib resource rlcompleter runpy sched secrets select selectors shelve shlex shutil signal site smtpd " +
+  "smtplib sndhdr socket socketserver spwd sqlite3 ssl stat statistics string stringprep struct subprocess sunau symtable " +
+  "sys sysconfig syslog tabnanny tarfile telnetlib tempfile termios textwrap threading time timeit tkinter token tokenize " +
+  "tomllib trace traceback tracemalloc tty turtle types typing unicodedata unittest urllib uu uuid venv warnings wave " +
+  "weakref webbrowser winreg winsound wsgiref xdrlib xml xmlrpc zipapp zipfile zipimport zlib zoneinfo").split(" "),
+);
 
 // The Rust prelude's variant names: a bare call to one is std's unless the
 // file imports a local enum's variant by name.
@@ -628,9 +645,15 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
         const { packages, segments } = namesOfRepo();
         return !segments.has(segs[0]!) && !segs.some((_, i) => i > 0 && packages.has(segs.slice(0, i).join(".")));
       }
-      case "python":
-        // A script's sibling (`import helper`) is found from the script's folder.
-        return !spec.startsWith(".") && !namesOfRepo().modules.has(spec.split(".")[0]!);
+      case "python": {
+        // A script's sibling (`import helper`) is found from the script's folder,
+        // which comes before the standard library.
+        const head = spec.split(".")[0]!;
+        if (spec.startsWith(".")) return false;
+        if (!namesOfRepo().modules.has(head)) return true;
+        const beside = dirOf(f.rel) ? `${dirOf(f.rel)}/${head}` : head;
+        return PYTHON_STD.has(head) && !ctx!.fileSet.has(`${beside}.py`) && !ctx!.fileSet.has(`${beside}.pyi`) && !ctx!.dirSet.has(beside);
+      }
       case "php": {
         // Classes loaded by something else than composer's PSR-4 map.
         const segs = spec.split("\\");

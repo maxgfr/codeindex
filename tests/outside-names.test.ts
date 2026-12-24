@@ -64,6 +64,22 @@ describe("a name imported from outside the repo", () => {
   });
 });
 
+describe("a Python name from the standard library", () => {
+  const files = {
+    "pkg/__init__.py": "",
+    "pkg/filters.py": "def date(v): pass\n",
+    "pkg/fields/__init__.py": "",
+    "pkg/fields/datetime.py": "x = 1\n",
+    "tests/test_it.py": "from datetime import date\nfrom pkg.filters import other\n\ndef run():\n    date(1)\n",
+  };
+  it("is not the repo's because a module of the repo has the library's name", () => {
+    expect(edges(files)).toEqual([]);
+  });
+  it("is the repo's where that module is beside the script", () => {
+    expect(edges({ ...files, "tests/datetime.py": "from pkg.filters import date\n" })).toContain("tests/test_it.py -call-> pkg/filters.py");
+  });
+});
+
 describe("a name that may still be the repo's", () => {
   it("Rust: imported from the crate too, or from a module of the file", () => {
     expect(
