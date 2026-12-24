@@ -18381,7 +18381,7 @@ function outlineOf(rel2, ext, text, record2) {
 }
 function relocate(sym, outline) {
   const here = outline.symbols.filter((s) => s.name === sym.name && s.line === sym.line && !REFERENCE_KINDS6.has(s.kind));
-  const found = here.find((s) => s.kind === sym.kind && s.parent === sym.parent) ?? here[0];
+  const found = here.find((s) => s.kind === sym.kind && s.parent === sym.parent) ?? here.find((s) => s.parent === sym.parent || s.parent === void 0 || sym.parent === void 0);
   if (!found) {
     throw new Error(`"${sym.name}" is no longer declared at ${sym.file}:${sym.line} \u2014 the file changed after it was indexed; re-scan and retry`);
   }
@@ -23869,7 +23869,7 @@ function replaceOrRewrite(path, data) {
   try {
     replaceFile(path, data);
   } catch (error) {
-    if (isLink(path)) throw error;
+    if (isLink(path) || FULL.has(error.code ?? "")) throw error;
     writeFileSync4(path, data);
   }
 }
@@ -23882,9 +23882,11 @@ function refuseLinks(dir, names) {
     if (isLink(path)) throw new Error(`${path} is a symbolic link, to ${readlinkSync2(path)}: index files are not written through a link \u2014 remove it and retry`);
   }
 }
+var FULL;
 var init_replace_file = __esm({
   "src/replace-file.ts"() {
     "use strict";
+    FULL = /* @__PURE__ */ new Set(["ENOSPC", "EDQUOT", "EFBIG"]);
   }
 });
 
