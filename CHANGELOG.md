@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.32.9](https://github.com/maxgfr/codeindex/compare/v2.32.8...v2.32.9) (2026-12-24)
+
+### Bug Fixes
+
+* **imports:** read a PHP include whose path holds a quote ([9e1f16f](https://github.com/maxgfr/codeindex/commit/9e1f16fd0e9219f303b03b2308ae659bc6b4ad68))
+
 ## [2.32.8](https://github.com/maxgfr/codeindex/compare/v2.32.7...v2.32.8) (2026-12-24)
 
 ### Bug Fixes
