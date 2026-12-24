@@ -11,6 +11,7 @@ import { loadEmbedModel } from "../src/embed/model.js";
 import { wordpiece } from "../src/embed/encode.js";
 import { scanRepo } from "../src/scan.js";
 import { findDeadCode } from "../src/deadcode.js";
+import { c } from "../src/lang/c.js";
 import { createFramer } from "../src/lsp/protocol.js";
 import { deltaOfDiff, type DeltaDiff } from "../src/delta.js";
 import { isIgnored, parseGitignore } from "../src/ignore.js";
@@ -55,6 +56,15 @@ describe("perf: linear on adversarial input", () => {
   ])("perf: 100k blank lines before an import in %s", (ext, importLine) => {
     const { value, ms } = timed(() => extractImports(ext, "\n".repeat(100_000) + "x\n" + importLine + "\n"));
     expect(value.length).toBe(1);
+    expect(ms).toBeLessThan(1500);
+  });
+
+  // A comment is masked to spaces, and three `\s*` in a row shared them out in
+  // every possible way: 1.5 s for 1,600 characters, eight times that for twice.
+  it("perf: a C prototype with a long comment before its semicolon, regex tier", () => {
+    const src = `int proto(int a) /* ${"x".repeat(3_000)} */;\nint first(int a) const /* y */ {\n}\nint second(void)\n{\n}\n`;
+    const { value, ms } = timed(() => c.extract("a.cc", src, c.lexis.mask(src)));
+    expect(value.map((s) => s.name)).toEqual(["first", "second"]);
     expect(ms).toBeLessThan(1500);
   });
 
