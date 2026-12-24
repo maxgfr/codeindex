@@ -693,3 +693,20 @@ describe("resolution review fixes (2026-10)", () => {
     expect(resolveDocLink("docs/a(1).md", "..%2f..%2foutside.md", c)).toEqual({ kind: "dangling", reason: "escapes-repo-root" });
   });
 });
+
+describe("manifests that parse to something else than their shape", () => {
+  const values = ["null", "[]", "[null]", '"x"', "5", '{"name":null}'];
+  const fields = ["extends", "compilerOptions", "imports", "exports", "main", "name", "autoload", "workspaces", "dependencies", "scripts", "bin"];
+  const nested = fields.flatMap((f) => ["null", "5", '"x"', "[null]", '{"a":null}', '{"paths":{"a":null},"psr-4":{"A":null},"baseUrl":null}'].map((v) => `{"${f}":${v}}`));
+
+  it("costs that manifest and no more", () => {
+    for (const manifest of ["package.json", "tsconfig.json", "jsconfig.json", "tsconfig.base.json", "composer.json"]) {
+      for (const text of [...values, ...nested]) {
+        const c = scratchCtx({ [manifest]: text, "a.ts": "export const x = 1;\n", "b.ts": 'import { x } from "./a";\n' });
+        expect(resolveImport("b.ts", ".ts", "./a", c), `${manifest}: ${text}`).toEqual({ kind: "resolved", target: "a.ts" });
+      }
+    }
+    const c = scratchCtx({ "package.json": "null", "tsconfig.json": "null", "composer.json": "[]", "a.ts": "" });
+    expect(c.warnings).toHaveLength(3);
+  });
+});

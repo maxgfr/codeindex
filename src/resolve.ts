@@ -307,6 +307,13 @@ export function tolerantJsonParse(text: string): unknown {
   }
 }
 
+// A manifest is an object: `null`, `[]` or a bare string is as unusable as text
+// that does not parse, and reading a field of `null` stopped the whole index.
+function parseManifest(text: string): unknown {
+  const value = tolerantJsonParse(text);
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : undefined;
+}
+
 // Resolve a tsconfig `extends` target to an in-repo config path, or undefined for
 // a package specifier (a node_modules base we don't index) or a missing file.
 // A bare non-relative target ("base.json", written without the "./" prefix —
@@ -397,7 +404,7 @@ function readTsConfigOnce(
   seen: Set<string>,
   packages: WorkspacePackage[],
 ): TsEffective | undefined {
-  const cfg = tolerantJsonParse(readText(join(root, rel))) as
+  const cfg = parseManifest(readText(join(root, rel))) as
     | { compilerOptions?: { baseUrl?: string; paths?: Record<string, string[]> }; extends?: string | string[] }
     | undefined;
   if (cfg === undefined) {
@@ -716,7 +723,7 @@ export function buildResolveContext(scan: RepoScan): ResolveContext {
     // Parse with the same JSONC-tolerant path as tsconfig (some package.json carry
     // comments/trailing commas); a truly unparseable one is surfaced, not silently
     // dropped — losing it erases every cross-package edge for that workspace.
-    const pkg = tolerantJsonParse(readText(join(scan.root, rel))) as
+    const pkg = parseManifest(readText(join(scan.root, rel))) as
       | {
           name?: string;
           exports?: unknown;
@@ -895,7 +902,7 @@ export function buildResolveContext(scan: RepoScan): ResolveContext {
   const phpPsr4: { prefix: string; dir: string }[] = [];
   for (const rel of fileSet) {
     if (rel !== "composer.json" && !rel.endsWith("/composer.json")) continue;
-    const composer = tolerantJsonParse(readText(join(scan.root, rel))) as
+    const composer = parseManifest(readText(join(scan.root, rel))) as
       | { autoload?: { "psr-4"?: Record<string, string | string[]> }; "autoload-dev"?: { "psr-4"?: Record<string, string | string[]> } }
       | undefined;
     if (!composer) {
