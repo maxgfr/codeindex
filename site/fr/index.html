@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>codeindex : indexer un dépôt de code pour les agents IA</title>
+<meta name="description" content="Retrouver les symboles, les appels et les dépendances d’un dépôt avec un seul fichier : ligne de commande, bibliothèque JavaScript et serveur MCP. Open source.">
+<link rel="canonical" href="https://codeindex.maxgfr.fr/fr/">
+<link rel="alternate" hreflang="en" href="https://codeindex.maxgfr.fr/">
+<link rel="alternate" hreflang="fr" href="https://codeindex.maxgfr.fr/fr/">
+<link rel="alternate" hreflang="x-default" href="https://codeindex.maxgfr.fr/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="codeindex">
+<meta property="og:title" content="codeindex : indexer un dépôt de code pour les agents IA">
+<meta property="og:description" content="Retrouver les symboles, les appels et les dépendances d’un dépôt avec un seul fichier : ligne de commande, bibliothèque JavaScript et serveur MCP. Open source.">
+<meta property="og:url" content="https://codeindex.maxgfr.fr/fr/">
+<meta property="og:image" content="https://codeindex.maxgfr.fr/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="fr_FR">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"codeindex","url":"https://codeindex.maxgfr.fr/","description":"Retrouver les symboles, les appels et les dépendances d’un dépôt avec un seul fichier : ligne de commande, bibliothèque JavaScript et serveur MCP. Open source.","image":"https://codeindex.maxgfr.fr/og.png","applicationCategory":"DeveloperApplication","operatingSystem":"Any","inLanguage":["en"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"sameAs":"https://github.com/maxgfr/codeindex","author":{"@type":"Person","name":"Maxime Golfier","url":"https://maxgfr.fr/"}}</script>
+<link rel="icon" href="../favicon.svg">
+<style>
+:root{color-scheme:light dark;--accent:#184f95;--bg:#fff;--fg:#17181c;--soft:#5a5d66;--line:#e3e4e8}
+@media (prefers-color-scheme:dark){:root{--accent:color-mix(in oklab,#184f95 45%,#fff);--bg:#121317;--fg:#eceded;--soft:#a5a8b1;--line:#2b2d34}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:1.0625rem/1.6 system-ui,sans-serif}
+main,header,footer{max-width:42rem;margin:0 auto;padding:0 1.25rem}header{display:flex;align-items:center;gap:.75rem;padding-top:2rem}
+header img{width:2.5rem;height:2.5rem;border-radius:.5rem}header a.name{color:inherit;font-weight:600;text-decoration:none}header a.lang{margin-left:auto}
+h1{font-size:clamp(1.75rem,1.3rem + 2vw,2.5rem);line-height:1.15;letter-spacing:-.02em;margin:2.5rem 0 1rem;text-wrap:balance}
+h2{font-size:1.25rem;line-height:1.3;margin:2.5rem 0 .5rem}h3{font-size:1.0625rem;margin:1.25rem 0 .25rem}p{margin:.5rem 0;text-wrap:pretty}ul{padding-left:1.25rem}li{margin:.25rem 0}
+a{color:var(--accent);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:.25rem}
+a.open{display:inline-block;margin:1.25rem 0;padding:.75rem 1.25rem;border-radius:.625rem;background:var(--accent);color:var(--bg);font-weight:600;text-decoration:none}
+footer{margin-top:3rem;padding-top:1.25rem;padding-bottom:3rem;border-top:1px solid var(--line);color:var(--soft)}
+code{font-size:.9em;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<header><img src="../favicon.svg" alt="" width="40" height="40"><a class="name" href="../">codeindex</a><a class="lang" hreflang="en" lang="en" href="../">In English</a></header>
+<main>
+<h1>Savoir où se trouve chaque fonction, et qui l’appelle</h1>
+<p>codeindex lit un dépôt de code et en dresse la carte : les fonctions, les classes, les imports, et les liens entre les fichiers. Un assistant de code peut alors demander « qui appelle cette fonction ? » au lieu de parcourir des pages de résultats de <code>grep</code>.</p>
+<p>Le moteur tient dans un fichier JavaScript, sans dépendance à installer. Le site et la documentation sont en anglais.</p>
+<p><a class="open" href="../">Voir codeindex (en anglais)</a></p>
+<h2>À quoi il sert</h2>
+<ul>
+<li>Retrouver un symbole, ses références et ceux qui l’appellent.</li>
+<li>Chercher dans le code par mots-clés, même avec une faute de frappe.</li>
+<li>Repérer du code jamais utilisé, ou les fichiers à la fois complexes et souvent modifiés.</li>
+<li>Produire un schéma Mermaid ou un plan du dépôt en texte.</li>
+<li>Modifier une fonction en la désignant par son nom, à travers MCP.</li>
+</ul>
+<h2>Trois façons de l’utiliser</h2>
+<p>En ligne de commande : <code>npm i -g @maxgfr/codeindex</code>, puis <code>codeindex callers --repo .</code>. Homebrew et Docker conviennent aussi.</p>
+<p>Avec un agent : <code>claude mcp add codeindex -- codeindex mcp</code> le branche à Claude Code, et la page d’accueil donne la commande pour Codex et OpenCode. L’agent dispose alors de quarante outils.</p>
+<p>Dans votre programme : importez-le comme bibliothèque, ou copiez le fichier du moteur dans votre dépôt, à une version fixe.</p>
+<h2>L’essayer sans rien installer</h2>
+<p>Le <a href="https://codeindex.maxgfr.fr/playground/">banc d’essai en ligne</a> fait tourner le même moteur dans votre navigateur. Donnez-lui un dépôt public de GitHub, ou ouvrez un dossier de votre ordinateur, qui ne quitte pas l’onglet.</p>
+<h2>Ce qui sort de votre machine</h2>
+<p>L’indexation se fait chez vous, sans clé d’API ni modèle de langage. Les résultats vont où vous les envoyez : si un agent les lit, son modèle les reçoit comme le reste de votre code. Une recherche par le sens existe en option. Elle s’appuie sur une table de mots fixe, ou sur un service que vous lancez dans un conteneur.</p>
+<h2>Limites</h2>
+<p>Le moteur connaît dix-sept langages, dont TypeScript, Python, Go, Rust, Java, C, C++, C#, Ruby et PHP. Il lit la structure du code sans le compiler : il ne connaît donc pas les types comme le ferait un serveur de langage. La première indexation prend plus de temps qu’avec ctags, qui fait un travail plus simple. Les suivantes ne relisent que ce qui a changé.</p>
+<h2>Questions</h2>
+<h3>Que faut-il pour le lancer ?</h3>
+<p>Node.js 18 ou plus récent, ou Docker.</p>
+<h3>Le résultat est-il toujours le même ?</h3>
+<p>Oui. Deux indexations d’un dépôt inchangé donnent des fichiers identiques à l’octet près. On peut donc les comparer dans une intégration continue.</p>
+<h3>Faut-il un compte ou une clé ?</h3>
+<p>Non. codeindex est gratuit, sous licence MIT.</p>
+</main>
+<footer>
+<p><a href="https://github.com/maxgfr/codeindex">Code source sur GitHub</a>. Fait par <a href="https://maxgfr.fr/">Maxime Golfier</a>.</p>
+<p>Autres apps : <a href="https://harn.maxgfr.fr/">harn</a>, <a href="https://scopelet.maxgfr.fr/">Scopelet</a>.</p>
+</footer>
+</body>
+</html>

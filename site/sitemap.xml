@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
-  <url><loc>https://codeindex.maxgfr.fr/</loc></url>
+  <url><loc>https://codeindex.maxgfr.fr/</loc><xhtml:link rel="alternate" hreflang="en" href="https://codeindex.maxgfr.fr/"/><xhtml:link rel="alternate" hreflang="fr" href="https://codeindex.maxgfr.fr/fr/"/><xhtml:link rel="alternate" hreflang="x-default" href="https://codeindex.maxgfr.fr/"/></url>
+  <url><loc>https://codeindex.maxgfr.fr/fr/</loc><xhtml:link rel="alternate" hreflang="en" href="https://codeindex.maxgfr.fr/"/><xhtml:link rel="alternate" hreflang="fr" href="https://codeindex.maxgfr.fr/fr/"/><xhtml:link rel="alternate" hreflang="x-default" href="https://codeindex.maxgfr.fr/"/></url>
   <url><loc>https://codeindex.maxgfr.fr/playground/</loc></url>
 </urlset>
