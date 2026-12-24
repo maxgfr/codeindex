@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.32.8](https://github.com/maxgfr/codeindex/compare/v2.32.7...v2.32.8) (2026-12-24)
+
+### Bug Fixes
+
+* **ast:** count a bare Ruby name as a call to the method the file declares ([fca1722](https://github.com/maxgfr/codeindex/commit/fca17224c3e773ebb7273d24f5842e100f1da327))
+* **ast:** index what a Java, C# or Scala method declares in its body ([9081ae5](https://github.com/maxgfr/codeindex/commit/9081ae54ffdef0680ff1acf1e916ae567fee8360))
+* **cli:** keep the previous file when the disk is full ([8f65991](https://github.com/maxgfr/codeindex/commit/8f6599173097cbf0f699129aa9e044d11e64e7d2))
+* **edit:** refuse a member that belongs to another class now ([cbb692f](https://github.com/maxgfr/codeindex/commit/cbb692f99abc59d422f507050774d8996983680d))
+* **embed:** never pass an image that gives a vector without a direction ([2d64013](https://github.com/maxgfr/codeindex/commit/2d6401379e38162a21906f51ee7ad112d12dffb9))
+* **resolve:** link an angle-bracket include to the repo's own header ([362fb27](https://github.com/maxgfr/codeindex/commit/362fb274c469f48eb45ca294571f4b5f374cbcee)), closes [#include](https://github.com/maxgfr/codeindex/issues/include)
+
 ## [2.32.7](https://github.com/maxgfr/codeindex/compare/v2.32.6...v2.32.7) (2026-12-23)
 
 ### Bug Fixes
