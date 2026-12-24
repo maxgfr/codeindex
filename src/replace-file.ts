@@ -24,12 +24,15 @@ export function replaceFile(path: string, data: string | Uint8Array): void {
   }
 }
 
+// No room left: a file written in place would be cut short like the temporary one.
+const FULL = new Set(["ENOSPC", "EDQUOT", "EFBIG"]);
+
 /** The same, or in place where the folder refuses the temporary file or the rename (a Windows reader holding the target open). */
 export function replaceOrRewrite(path: string, data: string | Uint8Array): void {
   try {
     replaceFile(path, data);
   } catch (error) {
-    if (isLink(path)) throw error;
+    if (isLink(path) || FULL.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
     writeFileSync(path, data);
   }
 }
