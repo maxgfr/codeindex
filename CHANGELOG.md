@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.32.10](https://github.com/maxgfr/codeindex/compare/v2.32.9...v2.32.10) (2026-12-24)
+
+### Bug Fixes
+
+* **cache:** read again the C# files of an index written by extractor 32 ([1383c0e](https://github.com/maxgfr/codeindex/commit/1383c0e83bc1073a2c56ffed13aac03e7b0ef312))
+* **delta:** name no symbol from the lines of a partly staged file ([1c7e046](https://github.com/maxgfr/codeindex/commit/1c7e046e9064df96beb78c9c5252e6dac98e81d1))
+* **imports:** read a C# using written from the global namespace ([7724379](https://github.com/maxgfr/codeindex/commit/772437911273b5fe7e76d266cbdd26cbb9d6bb6c))
+* **resolve:** link a C# `using static` to the file that declares the type ([e31e94c](https://github.com/maxgfr/codeindex/commit/e31e94cd0cff1e089279b4b6d26c1e983c2a6e43))
+
 ## [2.32.9](https://github.com/maxgfr/codeindex/compare/v2.32.8...v2.32.9) (2026-12-24)
 
 ### Bug Fixes
