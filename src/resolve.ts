@@ -1501,7 +1501,12 @@ const SYSTEM_HEADER_DIR = /^(?:sys|arpa|netinet|net)\//;
 // each `#include` used to join and normalize one path per root before probing
 // any: on a 3 000-file tree with 600 such directories, 66 000 includes built
 // 40 million paths and the graph took 5.4 s of CPU.
+//
+// `#include <x>` keeps its brackets here. It is not looked for beside the file,
+// nor when the C library has it, and names a header of the repo only when a
+// single include root does: it is never dangling.
 function resolveC(fromRel: string, spec: string, ctx: ResolveContext): Resolution {
+  if (spec.startsWith("<")) return resolveBracketed(spec, ctx);
   const fromDir = fromRel.includes("/") ? posix.dirname(fromRel) : "";
   let hit = firstExisting(ctx, [posix.join(fromDir, spec)]);
   if (!hit) {
@@ -1523,6 +1528,25 @@ function resolveC(fromRel: string, spec: string, ctx: ResolveContext): Resolutio
   if (hit) return { kind: "resolved", target: hit };
   if (SYSTEM_HEADERS.has(spec) || SYSTEM_HEADER_DIR.test(spec)) return { kind: "external" };
   return { kind: "dangling", reason: "missing-include" };
+}
+
+function resolveBracketed(spec: string, ctx: ResolveContext): Resolution {
+  const memo = (ctx.cRootMemo ??= new Map());
+  let hit = memo.get(spec);
+  if (hit === undefined) {
+    const name = spec.slice(1, -1).trim();
+    const found = new Set<string>();
+    if (!SYSTEM_HEADERS.has(name) && !SYSTEM_HEADER_DIR.test(name)) {
+      for (const root of ctx.cIncludeRoots) {
+        const target = firstExisting(ctx, [posix.join(root, name)]);
+        if (target) found.add(target);
+        if (found.size > 1) break;
+      }
+    }
+    hit = found.size === 1 ? [...found][0]! : null;
+    memo.set(spec, hit);
+  }
+  return hit ? { kind: "resolved", target: hit } : { kind: "external" };
 }
 
 // Ruby: `require_relative` (we normalised to a leading "./") resolves against the

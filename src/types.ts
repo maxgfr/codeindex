@@ -147,7 +147,7 @@ export const SCHEMA_VERSION = 5;
 // in a string or a shell command that quotes one.
 // v31: what a method declares in its body is a symbol in Java and Scala (types,
 // Scala's `def`s) and C# (local functions, a file's top-level ones too), as in
-// the other languages.
+// the other languages. `#include <x>` is a soft ref.
 export const EXTRACTOR_VERSION = 31;
 
 // The receiver of a call made ON something that has no simple name: a literal,

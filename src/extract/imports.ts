@@ -725,11 +725,15 @@ export function extractImports(ext: string, content: string): RawRef[] {
     const req = /^[^\S\r\n]*require\s+['"]([^'"]+)['"]/gm;
     while ((m = req.exec(content))) hard(m[1]!);
   } else if (C_CPP.has(ext)) {
-    // Local `#include "foo.h"` — a real in-repo dependency. `<...>` is a system/
-    // third-party header (external) and is deliberately not captured.
+    // Local `#include "foo.h"` — a real in-repo dependency. `<...>` is most often
+    // a system or third-party header, and also how a library includes its own
+    // `include/` directory: soft, brackets kept, for the resolver to tell.
     let m: RegExpExecArray | null;
-    const inc = /^[^\S\r\n]*#\s*include\s*"([^"]+)"/gm;
-    while ((m = inc.exec(content))) hard(m[1]!);
+    const inc = /^[^\S\r\n]*#\s*include\s*(?:"([^"]+)"|(<[^>\r\n]+>))/gm;
+    while ((m = inc.exec(content))) {
+      if (m[1] !== undefined) hard(m[1]);
+      else soft(m[2]!);
+    }
   } else if (ext === ".php") {
     // `use Foo\Bar\Baz;` (namespace, resolved via composer PSR-4) — also the
     // comma list `use A\B, C\D;` and the group `use App\Models\{User, Post};` —

@@ -50,6 +50,23 @@ describe("new-language import resolution", () => {
     expect(imp(edges, "lib/foo.c", "lib/include/shared/types.h")).toBe(true);
   });
 
+  it("C/C++: an angle-bracket include of a header in the repo is an edge, any other is nothing", () => {
+    const edges = graphOf({
+      "include/lib/util.h": "int util_add(int a, int b);\n",
+      "src/util.c": "#include <stdio.h>\n#include <zlib.h>\n#include <lib/util.h>\nint util_add(int a, int b) { return a + b; }\n",
+      // Not searched beside the file, nor taken for the C library's.
+      "src/near.c": "#include <beside.h>\n#include <string.h>\n",
+      "src/deep/beside.c": "#include <near.h>\n",
+      "src/deep/near.h": "int near(void);\n",
+      "include/string.h": "int own(void);\n",
+      // Two directories have it: which one is read is for the build to say.
+      "a/include/twice.h": "int one(void);\n",
+      "b/include/twice.h": "int two(void);\n",
+      "src/twice.c": "#include <twice.h>\n",
+    });
+    expect(edges.filter((e) => e.kind === "import")).toEqual([{ from: "src/util.c", to: "include/lib/util.h", kind: "import", weight: 1 }]);
+  });
+
   it("Ruby: resolves require_relative and a bare require against lib/", () => {
     const edges = graphOf({
       "app.rb": 'require_relative "helpers/format"\nrequire "widget"\n',
