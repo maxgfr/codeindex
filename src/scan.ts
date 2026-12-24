@@ -189,6 +189,14 @@ export function buildCodeRecord(
   return record;
 }
 
+// The same record holding strings of its own. V8 keeps a slice of a string as a
+// view of the whole one, so each file whose record held one signature or one
+// long name stayed in memory in full: 53 of the 119 MB of django's scan. (A
+// worker's records are copied by the message that brings them.)
+function detached(record: FileRecord): FileRecord {
+  return JSON.parse(JSON.stringify(record)) as FileRecord;
+}
+
 // RepoScan.docText with the reads deferred. The mention pass needs every doc's
 // text, but only when the pipeline actually runs; a warm `index` or a read
 // command against a fresh index reuses the artifacts and never asks. Docs used
@@ -637,7 +645,7 @@ export function scanRepo(root: string, opts: ScanOptions = {}): RepoScan {
     // once here, not a second time from disk.
     if (kind === "doc" && content) docText.set(f.rel, content);
 
-    files.push(record);
+    files.push(detached(record));
   }
 
   files.sort(byKey((f) => f.rel));
