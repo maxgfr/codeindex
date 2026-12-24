@@ -484,8 +484,13 @@ function flattenExportTargets(value: unknown, out: string[]): void {
   }
 }
 
-// Parse a package.json `exports` field into ordered entries: exact keys before
-// wildcard keys, longer keys first (Node's pattern precedence, simplified).
+// Node's precedence (PATTERN_KEY_COMPARE): exact keys, then the pattern with
+// the most before its `*`, then the longest.
+function byPrecedence(a: ExportEntry, b: ExportEntry): number {
+  return Number(a.star) - Number(b.star) || b.key.indexOf("*") - a.key.indexOf("*") || b.key.length - a.key.length || byStr(a.key, b.key);
+}
+
+// Parse a package.json `exports` field into ordered entries (byPrecedence).
 function parseExportEntries(exportsField: unknown): ExportEntry[] {
   if (exportsField === undefined || exportsField === null) return [];
   const entries: ExportEntry[] = [];
@@ -505,7 +510,7 @@ function parseExportEntries(exportsField: unknown): ExportEntry[] {
       push(".", exportsField);
     }
   }
-  entries.sort((a, b) => Number(a.star) - Number(b.star) || b.key.length - a.key.length || (a.key < b.key ? -1 : 1));
+  entries.sort(byPrecedence);
   return entries;
 }
 
@@ -521,7 +526,7 @@ function parseImportEntries(importsField: unknown): ExportEntry[] {
     flattenExportTargets(value, targets);
     if (targets.length) entries.push({ key, star: key.includes("*"), targets });
   }
-  entries.sort((a, b) => Number(a.star) - Number(b.star) || b.key.length - a.key.length || byStr(a.key, b.key));
+  entries.sort(byPrecedence);
   return entries;
 }
 

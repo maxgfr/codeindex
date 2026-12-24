@@ -733,3 +733,15 @@ describe("tsconfig inheritance read once", () => {
     for (const from of ["a/m.ts", "b/m.ts"]) expect(resolveImport(from, ".ts", "@x", c)).toEqual({ kind: "resolved", target: "x.ts" });
   });
 });
+
+describe("package.json wildcard precedence", () => {
+  it("takes the pattern with the longest part before the `*`, as Node does", () => {
+    const c = scratchCtx({
+      "package.json": '{ "name": "p", "imports": { "#*/longsuffix": "./bad.js", "#a/*": "./ok.js", "#a/*/z": "./z.js" }, "exports": { "./*/longsuffix": "./bad.js", "./a/*": "./ok.js" } }',
+      "bad.js": "", "ok.js": "", "z.js": "", "m.js": "",
+    });
+    expect(resolveImport("m.js", ".js", "#a/longsuffix", c)).toEqual({ kind: "resolved", target: "ok.js" });
+    expect(resolveImport("m.js", ".js", "#a/b/z", c)).toEqual({ kind: "resolved", target: "z.js" });
+    expect(resolveImport("m.js", ".js", "p/a/longsuffix", c)).toEqual({ kind: "resolved", target: "ok.js" });
+  });
+});
