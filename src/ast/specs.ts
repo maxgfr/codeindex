@@ -379,12 +379,16 @@ function pythonAll(root: TSNode): Set<string> | undefined {
   const isAll = (n: TSNode | null | undefined): boolean => n?.type === "identifier" && n.text === "__all__";
   // The values one statement adds, [] when it does not touch `__all__`, and
   // undefined when it writes it dynamically.
-  const added = (stmt: TSNode): string[] | undefined => {
+  const added = (stmt: TSNode, inBlock: boolean): string[] | undefined => {
     const e = stmt.namedChildren[0];
     if (!e) return [];
     if ((e.type === "assignment" || e.type === "augmented_assignment") && isAll(e.childForFieldName("left"))) {
-      if (e.type === "assignment") declared = true;
-      else if (e.childForFieldName("operator")?.text !== "+=") return undefined;
+      if (e.type === "assignment") {
+        declared = true;
+        // At module scope it replaces the list; in a block it is one of several
+        // branches, and any of them may be the one that ran.
+        if (!inBlock) names.clear();
+      } else if (e.childForFieldName("operator")?.text !== "+=") return undefined;
       return literals(e.childForFieldName("right"));
     }
     const fn = e.type === "call" ? e.childForFieldName("function") : null;
@@ -395,14 +399,14 @@ function pythonAll(root: TSNode): Set<string> | undefined {
     const one = method === "append" && arg?.length === 1 ? literal(arg[0]) : undefined;
     return one === undefined ? undefined : [one];
   };
-  const visit = (container: TSNode): boolean => {
+  const visit = (container: TSNode, inBlock = false): boolean => {
     for (const stmt of container.namedChildren) {
       if (MODULE_BLOCKS.has(stmt.type)) {
-        if (!visit(stmt)) return false;
+        if (!visit(stmt, true)) return false;
         continue;
       }
       if (stmt.type !== "expression_statement") continue;
-      const values = added(stmt);
+      const values = added(stmt, inBlock);
       if (values === undefined) return false;
       for (const v of values) names.add(v);
     }

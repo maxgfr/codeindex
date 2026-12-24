@@ -579,6 +579,17 @@ describe("a Python module that declares `__all__`", () => {
     ]);
   });
 
+  it("is what the last module-level assignment says, and either branch of a conditional one", () => {
+    const defs = "\nold = 1\n_new = 2\nmore = 3";
+    expect(vis(syms("m.py", `__all__ = ['old']\n__all__ += ['more']\n__all__ = ['_new']${defs}`)).filter((v) => !v.includes("__all__"))).toEqual([
+      "const old=0",
+      "const _new=1",
+      "const more=0",
+    ]);
+    const branches = `if sys.platform == 'win32':\n    __all__ = ['old']\nelse:\n    __all__ = ['_new']${defs}`;
+    expect(vis(syms("m.py", branches)).filter((v) => !v.includes("__all__"))).toEqual(["const old=1", "const _new=1", "const more=0"]);
+  });
+
   it("is ignored when computed at runtime, and absent", () => {
     for (const all of ["[n for n in globals() if n[:1] != '_']", "base.__all__ + ['x']"]) {
       expect(vis(syms("m.py", `__all__ = ${all}\nOTHER = 1\n_p = 2`))).toEqual(["const __all__=1", "const OTHER=1", "const _p=0"]);
