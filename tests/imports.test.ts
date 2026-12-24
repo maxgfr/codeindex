@@ -230,6 +230,21 @@ describe("PHP import scan", () => {
     expect(specs(".php", src)).toEqual(["./a.php", "./b.php", "./c.php", "./d.php", "./e.php", "./f.php", "./l.php", "./m.php", "./g.php", "./h.php", "./i.php", "./j.php", "./k.php"]);
   });
 
+  it("PHP: a path may hold the other quote, or its own escaped", () => {
+    const src = [
+      "<?php",
+      "include \"l'été.php\";",
+      "include 'a.php';",
+      "require __DIR__ . '/l\\'hiver.php';",
+      "require 'b.php';",
+      "require(\"say \\\"hi\\\".php\");",
+      "require 'c \"d\".php';",
+      "require 'e.php';",
+      "require 'never closed.php\";",
+    ].join("\n");
+    expect(specs(".php", src)).toEqual(["./l'été.php", "./a.php", "./l'hiver.php", "./b.php", './say "hi".php', './c "d".php', "./e.php"]);
+  });
+
   it("expands group and comma uses, skips trait uses, captures directory-anchored includes", () => {
     const src = [
       "<?php",

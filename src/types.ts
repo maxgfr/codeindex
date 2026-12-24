@@ -149,7 +149,9 @@ export const SCHEMA_VERSION = 5;
 // Scala's `def`s) and C# (local functions, a file's top-level ones too), as in
 // the other languages. `#include <x>` is a soft ref. A bare Ruby name that the
 // file declares and no variable has is a call (`normalize`, `save if ready`).
-export const EXTRACTOR_VERSION = 31;
+// v32: the path of PHP's `include "l'été.php"` holds the other quote, or its own
+// escaped; it was cut there, and the next include was lost.
+export const EXTRACTOR_VERSION = 32;
 
 // The receiver of a call made ON something that has no simple name: a literal,
 // a subscript, a parenthesised expression, the result of a constructor. It says

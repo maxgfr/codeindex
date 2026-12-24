@@ -566,7 +566,7 @@ const PHP_INCLUDE = new RegExp(
     /(?:\/\/|#(?!\[))[^\r\n?]*(?:\?(?!>)[^\r\n?]*)*/,
     /<<<[ \t]*(?<quote>['"]?)(?<tag>\w+)\k<quote>(?=\r?\n)[^]*?(?:\n[ \t]*\k<tag>\b|$)/,
     /\?>[^]*?(?:<\?(?!xml)|$)/,
-    /(?<!(?:[\w$\\]|->\s*|::\s*|\bfunction\s+))(?:require|include)(?:_once)?\s*(?:\(\s*)?(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?['"](?<path>[^'"\r\n]+)['"]/,
+    /(?<!(?:[\w$\\]|->\s*|::\s*|\bfunction\s+))(?:require|include)(?:_once)?\s*(?:\(\s*)?(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?(?<open>['"])(?<path>(?:\\[^\r\n]|(?!\k<open>)[^\\\r\n])+)\k<open>/,
   ]
     .map((r) => r.source)
     .join("|"),
@@ -758,11 +758,13 @@ export function extractImports(ext: string, content: string): RawRef[] {
     }
     PHP_INCLUDE.lastIndex = Math.max(0, content.indexOf("<?"));
     while ((m = PHP_INCLUDE.exec(content))) {
-      const { here, up, levels, path } = m.groups!;
+      const { here, up, levels, open } = m.groups!;
+      // An escaped quote is the quote; any other backslash is left as written.
+      const path = m.groups!.path?.replace(/\\([^])/g, (escape, c) => (c === open ? c : escape));
       if (path === undefined) continue;
-      if (here) hard(relSpec(path!.replace(/^\/+/, "")));
-      else if (up) hard("../".repeat(Number(levels ?? 1)) + path!.replace(/^\/+/, ""));
-      else hard(relSpec(path!));
+      if (here) hard(relSpec(path.replace(/^\/+/, "")));
+      else if (up) hard("../".repeat(Number(levels ?? 1)) + path.replace(/^\/+/, ""));
+      else hard(relSpec(path));
     }
   } else if (ext === ".cs") {
     // `using Foo.Bar;` — a namespace import, resolved to files declaring that
