@@ -195,6 +195,40 @@ describe("delta: importers of a removed file", () => {
   });
 });
 
+describe("delta: a hunk that only deletes lines", () => {
+  const keep = "export function keep(): number {\n  const a = 1;\n  return a;\n}\n";
+  const names = (res: DeltaResult) => res.changes.flatMap((c) => c.symbols.map((s) => s.name + (s.approx ? "?" : "")));
+  const edit = (path: string, before: string, after: string): DeltaResult => {
+    const root = repo({ [path]: before });
+    try {
+      write(root, { [path]: after });
+      return delta(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it("does not name the untouched declaration above or below the deleted lines", () => {
+    for (const [before, after] of [
+      ["// A note.\n" + keep, keep],
+      [keep + "function gone(): void {}\n", keep],
+      ["// A note.\nexport const one = 1;\n", "export const one = 1;\n"],
+      ["export const one = 1;\nconst two = 2;\n", "export const one = 1;\n"],
+    ] as const) {
+      const res = edit("a.ts", before, after);
+      expect(names(res)).toEqual([]);
+      expect(res.modules[0]!.reasons.filter((r) => r.startsWith("exported"))).toEqual([]);
+    }
+  });
+
+  it("names the declaration the lines were deleted from", () => {
+    expect(names(edit("a.ts", keep, keep.replace("  const a = 1;\n", "")))).toEqual(["keep"]);
+    // Indentation ends a Python function: its last line may be the deleted one.
+    const py = "def keep():\n    a = 1\n    print(a)\n";
+    expect(names(edit("a.py", py, py.replace("    print(a)\n", "")))).toEqual(["keep?"]);
+  });
+});
+
 // Each git read of the diff failing alone, through a `git` that refuses one
 // subcommand and runs the real one for the rest.
 describe.skipIf(process.platform === "win32")("delta: a git command that fails", () => {

@@ -57,11 +57,14 @@ export interface DiffFile {
 }
 
 // A changed line range on the NEW side of the diff. A pure deletion has no new
-// lines, so it maps to the touch-point line and is flagged approx.
+// lines, so it maps to the touch-point line and is flagged approx: the lines
+// were deleted just after `start`, or before it (`before`, at the top of the
+// file), and the touch-point line itself did not change.
 export interface Hunk {
   start: number;
   end: number;
   approx?: boolean;
+  before?: true;
 }
 
 // The diff to take: a merge-base for branch review, or the staged changeset.
@@ -333,7 +336,7 @@ export function diffHunks(dir: string, spec: DiffSpec, onError?: OnGitError): Ma
       const count = m[3] === undefined ? 1 : Number(m[3]);
       body = (m[1] === undefined ? 1 : Number(m[1])) + count; // counted for every file, kept or not
       if (!current) continue;
-      if (count === 0) current.push({ start: Math.max(start, 1), end: Math.max(start, 1), approx: true });
+      if (count === 0) current.push({ start: Math.max(start, 1), end: Math.max(start, 1), approx: true, ...(start < 1 ? { before: true as const } : {}) });
       else current.push({ start, end: start + count - 1 });
     }
   }

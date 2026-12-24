@@ -124,11 +124,19 @@ interface NamedDef {
   parent?: string;
 }
 
+// Languages where a declaration can end without a closing token.
+const ENDS_BY_INDENT = /\.(?:pyi?|scala|sc)$/;
+
 // Every symbol whose range encloses a changed hunk, innermost first. When no def
 // encloses the hunk and the file's defs carry no endLine (regex-tier spans it
 // could not prove), the nearest def at or above the hunk is taken and flagged
 // `approx` — never silently presented as exact.
-export function symbolsInHunks(defs: NamedDef[], hunks: Hunk[]): ChangedSymbol[] {
+//
+// A hunk that only deletes lies between two lines, so it is inside a def that
+// holds both. A def that ends on the line above is untouched, except where
+// indentation ends it (`indented`): its last line may be the deleted one, so
+// it is named, `approx`.
+export function symbolsInHunks(defs: NamedDef[], hunks: Hunk[], indented = false): ChangedSymbol[] {
   const out: ChangedSymbol[] = [];
   const seen = new Set<string>();
   const push = (d: NamedDef, approx: boolean): void => {
@@ -147,10 +155,14 @@ export function symbolsInHunks(defs: NamedDef[], hunks: Hunk[]): ChangedSymbol[]
   };
   const span = (d: NamedDef): number => (d.endLine ?? d.line) - d.line;
   for (const h of hunks) {
-    const enclosing = defs.filter((d) => d.line <= h.end && (d.endLine ?? d.line) >= h.start);
-    if (enclosing.length) {
-      enclosing.sort((a, b) => span(a) - span(b) || b.line - a.line || byStr(a.name, b.name));
-      for (const d of enclosing) push(d, false);
+    if (h.before) continue;
+    const last = h.approx ? h.start + 1 : h.start;
+    const enclosing = defs.filter((d) => d.line <= h.end && (d.endLine ?? d.line) >= last);
+    const ended = h.approx && indented ? defs.filter((d) => d.line < h.start && d.endLine === h.start) : [];
+    if (enclosing.length || ended.length) {
+      const inner = (a: NamedDef, b: NamedDef): number => span(a) - span(b) || b.line - a.line || byStr(a.name, b.name);
+      for (const d of ended.sort(inner)) push(d, true);
+      for (const d of enclosing.sort(inner)) push(d, false);
     } else {
       const above = defs.filter((d) => d.line <= h.start && d.endLine === undefined);
       const near = above[above.length - 1]; // defs are line-sorted
@@ -306,7 +318,7 @@ export function computeDelta(
     // No line of a staged copy says which symbol of the file on disk holds it.
     const partly = !df.binary && diff.partlyStaged?.has(df.path) === true;
     if (partly) unattributed.push(df.path);
-    const syms = df.binary || partly ? [] : symbolsInHunks(defsByFile.get(df.path) ?? [], hunks);
+    const syms = df.binary || partly ? [] : symbolsInHunks(defsByFile.get(df.path) ?? [], hunks, ENDS_BY_INDENT.test(df.path));
     changes.push({
       path: df.path,
       status: df.status,
