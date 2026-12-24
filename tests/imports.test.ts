@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { extractImports, maskJs, maskPython } from "../src/extract/imports.js";
+import { extractImports, extractPackage, maskJs, maskPython } from "../src/extract/imports.js";
 import { extractCode } from "../src/extract/code.js";
 import { extractAst } from "../src/ast/extract.js";
 import { allGrammarKeys, ensureGrammars } from "../src/ast/loader.js";
@@ -444,6 +444,18 @@ describe("imports quoted in comments and strings", () => {
     it(`leaves them out of a ${ext} file`, () => {
       expect(specs(ext, src)).toEqual(expected);
       expect(specs(ext, src.replace(/\n/g, "\r\n"))).toEqual(expected);
+    });
+  }
+});
+
+describe("the package of a file full of blank lines", () => {
+  for (const [ext, decl] of [[".java", "package a.b;"], [".cs", "  namespace a.b;"]] as const) {
+    it(`is read in linear time from a ${ext} file`, () => {
+      const blank = "\n".repeat(200_000);
+      const start = performance.now();
+      expect(extractPackage(ext, `${blank}${decl}${blank}`)).toBe("a.b");
+      expect(extractPackage(ext, `${blank}x${blank}`)).toBeUndefined();
+      expect(performance.now() - start).toBeLessThan(2000);
     });
   }
 });

@@ -951,10 +951,11 @@ export function extractImports(ext: string, content: string): RawRef[] {
 
 // The file's own package, which anchors namespace → file resolution: Java's
 // `package x;`, C#'s `namespace x` (block or file-scoped), Kotlin's `package
-// x` and Scala's (see scalaPackage).
+// x` and Scala's (see scalaPackage). Indentation comes from one line, as for
+// `mod` above: a run of blank lines was rescanned from each of them.
 export function extractPackage(ext: string, content: string): string | undefined {
-  if (ext === ".java") return /^\s*package\s+([\w.]+)\s*;/m.exec(content)?.[1];
-  if (ext === ".cs") return /^\s*(?:file-scoped\s+)?namespace\s+([\w.]+)/m.exec(content)?.[1];
+  if (ext === ".java") return /^[^\S\r\n]*package\s+([\w.]+)\s*;/m.exec(content)?.[1];
+  if (ext === ".cs") return /^[^\S\r\n]*(?:file-scoped\s+)?namespace\s+([\w.]+)/m.exec(content)?.[1];
   if (KOTLIN.has(ext)) {
     const m = /^[ \t]*package[ \t]+([\w.`]+)/m.exec(content);
     return m ? m[1]!.replace(/`/g, "") : undefined;
