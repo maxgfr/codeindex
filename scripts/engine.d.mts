@@ -1,6 +1,6 @@
 declare const ENGINE_VERSION = "2.32.9";
 declare const SCHEMA_VERSION = 5;
-declare const EXTRACTOR_VERSION = 32;
+declare const EXTRACTOR_VERSION = 33;
 declare const UNNAMED_RECEIVER = "?";
 type FileKind = "code" | "doc" | "config" | "asset" | "other";
 type EdgeKind = "contains" | "doc-link" | "import" | "call" | "extends" | "implements" | "use" | "mention";
@@ -765,6 +765,7 @@ interface ResolveContext {
     csharpNamespaces: Map<string, string[]>;
     jvm?: JvmIndex;
     csharpPrefix?: Map<string, string>;
+    csharpTypes?: Map<string, string>;
     dartPackages?: Map<string, string>;
     luaRoots?: string[];
     svelteKitRoots?: string[];
@@ -2045,6 +2046,7 @@ declare function computeDelta(graph: Graph, symbols: SymbolIndex | undefined, di
     files: DiffFile[];
     hunks: Map<string, Hunk[]>;
     base: DeltaResult["base"];
+    partlyStaged?: ReadonlySet<string>;
     notes?: string[];
     broken?: BrokenImport[];
 }, depth?: number): DeltaResult;
@@ -2052,6 +2054,7 @@ interface DeltaDiff {
     base: DeltaResult["base"];
     files: DiffFile[];
     hunks: Map<string, Hunk[]>;
+    partlyStaged?: ReadonlySet<string>;
     notes: string[];
 }
 declare function readDeltaDiff(repo: string, opts?: DeltaOptions): DeltaDiff | DeltaError;

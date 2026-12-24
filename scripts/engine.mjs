@@ -21,7 +21,7 @@ var init_types = __esm({
     "use strict";
     ENGINE_VERSION = "2.32.9";
     SCHEMA_VERSION = 5;
-    EXTRACTOR_VERSION = 32;
+    EXTRACTOR_VERSION = 33;
     UNNAMED_RECEIVER = "?";
   }
 });
@@ -1443,6 +1443,10 @@ function cUnquote(quoted) {
   }
   return Buffer.from(out2).toString("utf8");
 }
+function unstagedFiles(dir, onError) {
+  const res = worktreeDiff(dir, ["-z", "--no-renames", "--name-only"], onError);
+  return new Set(res?.stdout.split("\0").filter((p) => p.length > 0));
+}
 function untrackedFiles(dir, onError) {
   const res = sh("git", [...gitArgs(dir), "ls-files", "--others", "--exclude-standard", "-z"]);
   if (!res.ok) {
@@ -2697,7 +2701,7 @@ function extractImports(ext, content) {
     }
   } else if (ext === ".cs") {
     let m;
-    const using = /^[^\S\r\n]*(?:global\s+)?using\s+(?:static\s+)?([A-Za-z_][\w.]*)\s*;/gm;
+    const using = /^[^\S\r\n]*(?:global\s+)?using\s+(?:static\s+)?(?:global\s*::\s*)?([A-Za-z_][\w.]*)\s*;/gm;
     while (m = using.exec(content)) hard(m[1]);
   } else if (KOTLIN.has(ext)) {
     let m;
@@ -13518,8 +13522,15 @@ function buildResolveContext(scan2) {
   }
   phpPsr4.sort((a, b) => b.prefix.length - a.prefix.length);
   const csharpNamespaces = /* @__PURE__ */ new Map();
+  const csharpTypes = /* @__PURE__ */ new Map();
   for (const f of scan2.files) {
     if (f.ext !== ".cs" || !f.pkg) continue;
+    for (const s of f.symbols) {
+      if (s.parent || !CSHARP_TYPE_KINDS.has(s.kind)) continue;
+      const name2 = `${f.pkg}.${s.name}`;
+      const cur = csharpTypes.get(name2);
+      if (cur === void 0 || byStr(f.rel, cur) < 0) csharpTypes.set(name2, f.rel);
+    }
     let arr = csharpNamespaces.get(f.pkg);
     if (!arr) csharpNamespaces.set(f.pkg, arr = []);
     arr.push(f.rel);
@@ -13571,6 +13582,7 @@ function buildResolveContext(scan2) {
     rubyLibRoots: [...rubyLibRoots].sort(byLen),
     phpPsr4,
     csharpNamespaces,
+    csharpTypes,
     warnings
   };
 }
@@ -14005,7 +14017,14 @@ function resolveCsharp(spec, ctx) {
   const exact = ctx.csharpNamespaces.get(spec);
   if (exact?.length) return { kind: "resolved", target: exact[0] };
   const best = (ctx.csharpPrefix ??= buildCsharpPrefix(ctx.csharpNamespaces)).get(spec);
-  return best ? { kind: "resolved", target: best } : { kind: "external" };
+  if (best) return { kind: "resolved", target: best };
+  if (ctx.csharpTypes && spec.length <= MAX_CSHARP_NAME) {
+    for (let name2 = spec; name2.includes("."); name2 = name2.slice(0, name2.lastIndexOf("."))) {
+      const file = ctx.csharpTypes.get(name2);
+      if (file !== void 0) return { kind: "resolved", target: file };
+    }
+  }
+  return { kind: "external" };
 }
 function csharpTree(namespaces) {
   const root = { within: /* @__PURE__ */ new Map() };
@@ -14108,7 +14127,7 @@ function resolveImport(fromRel, ext, spec, ctx) {
   }
   return { kind: "external" };
 }
-var ASSET_EXT, JS_EXT_PROBES, JS_INDEX, JS_TS2, SFC_HTML, PY2, C_CPP2, KOTLIN2, SCALA2, JVM_OTHER, SHELL2, BUILD_DIRS, CONFIG_DIR, CONDITION_PRIORITY, MAX_EXPORT_TARGETS, SYSTEM_HEADERS, SYSTEM_HEADER_DIR, MAX_CSHARP_NAME, RESOLVER_EXTS;
+var ASSET_EXT, JS_EXT_PROBES, JS_INDEX, JS_TS2, SFC_HTML, PY2, C_CPP2, KOTLIN2, SCALA2, JVM_OTHER, SHELL2, BUILD_DIRS, CONFIG_DIR, CONDITION_PRIORITY, MAX_EXPORT_TARGETS, SYSTEM_HEADERS, SYSTEM_HEADER_DIR, CSHARP_TYPE_KINDS, MAX_CSHARP_NAME, RESOLVER_EXTS;
 var init_resolve = __esm({
   "src/resolve.ts"() {
     "use strict";
@@ -14224,6 +14243,7 @@ var init_resolve = __esm({
       "windows.h"
     ]);
     SYSTEM_HEADER_DIR = /^(?:sys|arpa|netinet|net)\//;
+    CSHARP_TYPE_KINDS = /* @__PURE__ */ new Set(["class", "struct", "interface", "enum", "record"]);
     MAX_CSHARP_NAME = 1023;
     RESOLVER_EXTS = /* @__PURE__ */ new Set([".go", ".rs", ".java", ".rb", ".rake", ".php", ".cs", ".dart", ".lua", ".ex", ".exs"]);
   }
@@ -23274,6 +23294,7 @@ function computeDelta(graph, symbols, diff, depth = DEFAULT_DELTA_DEPTH) {
   const deleted = [];
   const unindexed = [];
   const changes = [];
+  const unattributed = [];
   for (const df of [...diff.files].sort((a, b) => byStr(a.path, b.path))) {
     const carry = {
       ...df.oldPath !== void 0 ? { oldPath: df.oldPath } : {},
@@ -23293,7 +23314,9 @@ function computeDelta(graph, symbols, diff, depth = DEFAULT_DELTA_DEPTH) {
     }
     let hunks = diff.hunks.get(df.path) ?? [];
     if (!hunks.length && df.status === "added" && !df.binary) hunks = [{ start: 1, end: Math.max(node.lines, 1) }];
-    const syms = df.binary ? [] : symbolsInHunks(defsByFile.get(df.path) ?? [], hunks);
+    const partly = !df.binary && diff.partlyStaged?.has(df.path) === true;
+    if (partly) unattributed.push(df.path);
+    const syms = df.binary || partly ? [] : symbolsInHunks(defsByFile.get(df.path) ?? [], hunks);
     changes.push({
       path: df.path,
       status: df.status,
@@ -23302,6 +23325,11 @@ function computeDelta(graph, symbols, diff, depth = DEFAULT_DELTA_DEPTH) {
       hunks: hunks.map((h) => ({ start: h.start, end: h.end })),
       symbols: syms
     });
+  }
+  if (unattributed.length) {
+    notes.push(
+      `${unattributed.length} staged file(s) also have unstaged changes (${unattributed.slice(0, 5).join(", ")}${unattributed.length > 5 ? ", \u2026" : ""}) \u2014 their changed symbols are not named; commit or stash the unstaged part to get them`
+    );
   }
   const changedRels = new Set(changes.filter((c2) => c2.status !== "deleted").map((c2) => c2.path));
   const explained = new Set(broken.map((b) => `${b.from}\0${b.spec}`));
@@ -23526,7 +23554,8 @@ function readDeltaDiff(repo, opts = {}) {
     }
   }
   const hunks = files.length && failed2 === void 0 ? diffHunks(repo, spec, onError) : /* @__PURE__ */ new Map();
-  return failed2 !== void 0 ? { error: failed2 } : { base, files, hunks, notes };
+  const partlyStaged = opts.staged && files.length && failed2 === void 0 ? unstagedFiles(repo, onError) : void 0;
+  return failed2 !== void 0 ? { error: failed2 } : { base, files, hunks, ...partlyStaged?.size ? { partlyStaged } : {}, notes };
 }
 function emptyDelta(diff, depth = DEFAULT_DELTA_DEPTH) {
   return { base: diff.base, depth, changes: [], modules: [], dangling: [], broken: [], deleted: [], unindexed: [], notes: diff.notes };
