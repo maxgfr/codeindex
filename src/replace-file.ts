@@ -6,17 +6,26 @@ import { join } from "node:path";
 // repository can come with anything there: `.codeindex/graph.json` as a link to
 // a file of the user's. Nothing here writes through a link.
 
+/** What a file is to hold: all of it, or its text in pieces, for one longer than a string can be. */
+export type FileData = string | Uint8Array | (() => Iterable<string>);
+
+function writeData(path: string, data: FileData, flag: "w" | "wx"): void {
+  if (typeof data !== "function") return writeFileSync(path, data, { flag });
+  writeFileSync(path, "", { flag });
+  for (const piece of data()) writeFileSync(path, piece, { flag: "a" });
+}
+
 // Replace `path` in one step: a temporary file beside it, renamed over it
 // (atomic on POSIX), so a reader polling it sees the old bytes or the new ones.
 // The temporary file is created, never opened: its name cannot be known, and
 // what already has it is refused. A rename replaces a link, it does not follow
 // it.
-export function replaceFile(path: string, data: string | Uint8Array): void {
+export function replaceFile(path: string, data: FileData): void {
   // The self-index guard skips `<artifact>.tmp-*` (scan.ts), so even an --out
   // at the repo root never indexes a leftover.
   const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
   try {
-    writeFileSync(temp, data, { flag: "wx" });
+    writeData(temp, data, "wx");
     renameSync(temp, path);
   } catch (error) {
     rmSync(temp, { force: true });
@@ -28,12 +37,12 @@ export function replaceFile(path: string, data: string | Uint8Array): void {
 const FULL = new Set(["ENOSPC", "EDQUOT", "EFBIG"]);
 
 /** The same, or in place where the folder refuses the temporary file or the rename (a Windows reader holding the target open). */
-export function replaceOrRewrite(path: string, data: string | Uint8Array): void {
+export function replaceOrRewrite(path: string, data: FileData): void {
   try {
     replaceFile(path, data);
   } catch (error) {
     if (isLink(path) || FULL.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
-    writeFileSync(path, data);
+    writeData(path, data, "w");
   }
 }
 

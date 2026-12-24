@@ -95,6 +95,57 @@ export function parseCacheEntries(value: unknown): PersistedCacheMap | undefined
   return cache;
 }
 
+// cache.json as `index` writes it: its head on the first line, then one entry a
+// line. Made and read back an entry at a time, never as ONE string: V8 holds
+// none above 512 MB, and elasticsearch's 36,000 files need more, so `index`
+// stopped there with "Invalid string length" and no run ever had a cache. It is
+// plain JSON all the same, for the engines that read it whole.
+const HEAD_END = '"files":{';
+const PIECE = 1 << 24;
+const COMMA = 44;
+
+export function* cacheText(head: object, files: Iterable<[string, PersistedCacheEntry]>): Generator<string> {
+  let piece = `${JSON.stringify(head).slice(0, -1)},${HEAD_END}`;
+  let sep = "\n";
+  for (const [rel, entry] of files) {
+    piece += `${sep}${JSON.stringify(rel)}:${JSON.stringify(entry)}`;
+    sep = ",\n";
+    if (piece.length >= PIECE) {
+      yield piece;
+      piece = "";
+    }
+  }
+  yield `${piece}\n}}\n`;
+}
+
+/** The value of a cache.json's bytes; throws where they are not JSON. */
+export function parseCacheText(bytes: Buffer, piece = PIECE): unknown {
+  const headEnd = bytes.indexOf(10);
+  const head = headEnd === -1 ? "" : bytes.subarray(0, headEnd).toString("utf8");
+  if (!head.endsWith(HEAD_END)) return JSON.parse(bytes.toString("utf8")) as unknown;
+  const end = bytes.length - "\n}}\n".length;
+  if (bytes.subarray(end).toString("utf8") !== "\n}}\n") throw new SyntaxError("cache.json: cut short");
+  const value = JSON.parse(`${head}}}`) as ObjectValue;
+  // No prototype: a file named `__proto__` is a key like any other.
+  const files: ObjectValue = Object.create(null);
+  // As many whole lines at a time as fit in a piece, or one that does not.
+  for (let from = headEnd + 1; from < end; ) {
+    let to = end;
+    if (end - from > piece) {
+      to = bytes.lastIndexOf(10, from + piece);
+      if (to < from) to = bytes.indexOf(10, from);
+      if (to > end) to = end;
+    }
+    const last = to === end;
+    if (!last && bytes[to - 1] !== COMMA) throw new SyntaxError("cache.json: an entry follows the last one");
+    const entries = JSON.parse(`{${bytes.subarray(from, last ? to : to - 1).toString("utf8")}}`) as ObjectValue;
+    for (const rel of Object.keys(entries)) files[rel] = entries[rel];
+    from = to + 1;
+  }
+  value.files = files;
+  return value;
+}
+
 // How a persisted cache's CODE records were extracted: the part of their
 // provenance that (schemaVersion, extractorVersion) does not capture. Those pin
 // the extractor's code, not the configuration it ran under — and the same

@@ -26,6 +26,7 @@ import type { Graph, SymbolIndex } from "./types.js";
 import {
   compatibleEntries,
   parseCacheEntries,
+  parseCacheText,
   parseExtractionProfile,
   type ExtractionProfile,
   type PersistedCacheEntry,
@@ -170,11 +171,11 @@ export function inspectPersistedIndex(
   repo: string,
   indexDir: string = INDEX_DIR,
 ): { cacheMap: PersistedCacheMap; meta: PersistedMeta } | { unusable: UnusableIndex } {
-  let text: string;
+  let bytes: Buffer;
   let written: number;
   try {
     const path = join(indexDirPath(repo, indexDir), "cache.json");
-    text = readFileSync(path, "utf8");
+    bytes = readFileSync(path);
     written = statSync(path).mtimeMs;
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
@@ -184,7 +185,7 @@ export function inspectPersistedIndex(
     | ({ schemaVersion?: number; extractorVersion?: number; files?: Record<string, PersistedCacheEntry>; linkTargets?: unknown } & Omit<PersistedMeta, "linkTargets">)
     | undefined;
   try {
-    parsed = JSON.parse(text) as typeof parsed;
+    parsed = parseCacheText(bytes) as typeof parsed;
   } catch {
     return { unusable: "corrupt" };
   }

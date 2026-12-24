@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { readPersistedIndex, toCacheMap } from "../src/preload.js";
-import { extractedAlike, parseExtractionProfile, sameExtractionProfile, sameGrammarStamps } from "../src/cache.js";
+import { cacheText, extractedAlike, parseCacheText, parseExtractionProfile, sameExtractionProfile, sameGrammarStamps } from "../src/cache.js";
 import { grammarFile, grammarLandscape } from "../src/ast/loader.js";
 import { scanRepo } from "../src/scan.js";
 import { ENGINE_VERSION, EXTRACTOR_VERSION, SCHEMA_VERSION } from "../src/types.js";
@@ -255,5 +255,31 @@ describe("what the cache may reuse", () => {
     mkdirSync(join(repo, "sub"));
     const scan = scanRepo(repo, { out: `${repo}/sub/../idx` }); // as a library caller may pass it
     expect(scan.files.map((f) => f.rel)).toEqual(["a.ts"]);
+  });
+});
+
+describe("cache.json read an entry at a time", () => {
+  const entries: [string, ReturnType<typeof toCacheMap> extends Map<string, infer V> ? V : never][] = [...toCacheMap(scan)];
+  const head = { schemaVersion: SCHEMA_VERSION, extractorVersion: EXTRACTOR_VERSION, commit: undefined };
+  const named = [["__proto__", entries[0]![1]], ["7", entries[1]![1]], ["a\n\u2028é😀.md", entries[2]![1]], ...entries] as typeof entries;
+
+  it("is the document JSON.parse reads whole, whatever the size of the pieces", () => {
+    for (const files of [named, named.slice(0, 1), []]) {
+      const bytes = Buffer.from([...cacheText(head, files)].join(""));
+      const whole = JSON.parse(bytes.toString("utf8")) as { files: object };
+      expect(Object.keys(whole.files)).toHaveLength(files.length);
+      for (const piece of [1, 7, 500, 5000, 1 << 24]) {
+        const value = parseCacheText(bytes, piece) as typeof whole;
+        expect(JSON.stringify(value)).toBe(JSON.stringify(whole));
+      }
+    }
+  });
+
+  it("is refused when cut short or joined to another", () => {
+    const bytes = Buffer.from([...cacheText(head, entries.slice(0, 4))].join(""));
+    for (let end = 0; end < bytes.length - 1; end += end < bytes.length - 40 ? 97 : 1) {
+      for (const piece of [1, 1 << 24]) expect(() => parseCacheText(bytes.subarray(0, end), piece)).toThrow();
+    }
+    expect(() => parseCacheText(Buffer.concat([bytes, bytes]), 1)).toThrow();
   });
 });

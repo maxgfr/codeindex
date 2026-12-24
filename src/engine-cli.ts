@@ -40,7 +40,7 @@ import { freshArtifacts, proveFresh, renderFreshness, FRESHNESS_FILE, type Fresh
 import { indexOutputs, renderLinkTargets } from "./link-targets.js";
 import { refuseLinks, replaceOrRewrite } from "./replace-file.js";
 import { classify } from "./classify.js";
-import { compatibleEntries, extractionProfile, sameExtractionProfile, sameGrammarStamps } from "./cache.js";
+import { cacheText, compatibleEntries, extractionProfile, sameExtractionProfile, sameGrammarStamps } from "./cache.js";
 import { walk, type WalkResult } from "./walk.js";
 import { implementationsOf, typeEntry } from "./relations.js";
 import { callPath, neighborhood } from "./symbolgraph.js";
@@ -1416,32 +1416,28 @@ export async function runCli(rawArgv: string[]): Promise<void> {
       if (current !== text) replaceOrRewrite(freshnessPath, text);
     };
     const writeCache = (out: Pick<CacheMeta, "graphSha1" | "symbolsSha1" | "embed" | "linkTargets">): void => {
-      // No prototype: a file named `__proto__` set the object's prototype
-      // instead of adding a key, and never reached cache.json.
-      const files: Record<string, CacheEntry> = Object.create(null);
-      for (const f of scan.files) {
-        const entry: CacheEntry = { hash: f.hash, record: f, size: f.size };
-        const mtime = scan.mtimes.get(f.rel);
-        if (mtime !== undefined) entry.mtimeMs = mtime;
-        files[f.rel] = entry;
-      }
+      const files = function* (): Generator<[string, CacheEntry]> {
+        for (const f of scan.files) {
+          const entry: CacheEntry = { hash: f.hash, record: f, size: f.size };
+          const mtime = scan.mtimes.get(f.rel);
+          if (mtime !== undefined) entry.mtimeMs = mtime;
+          yield [f.rel, entry];
+        }
+      };
       // Fixed key order; JSON.stringify drops the undefined-valued keys
       // (commit outside a git worktree, embed without a model) cleanly.
-      replaceOrRewrite(
-        cachePath,
-        JSON.stringify({
-          schemaVersion: SCHEMA_VERSION,
-          extractorVersion: EXTRACTOR_VERSION,
-          engineVersion: ENGINE_VERSION,
-          commit: scan.commit,
-          graphSha1: out.graphSha1,
-          symbolsSha1: out.symbolsSha1,
-          embed: out.embed,
-          extraction,
-          linkTargets: renderLinkTargets(out.linkTargets),
-          files,
-        }) + "\n",
-      );
+      const head = {
+        schemaVersion: SCHEMA_VERSION,
+        extractorVersion: EXTRACTOR_VERSION,
+        engineVersion: ENGINE_VERSION,
+        commit: scan.commit,
+        graphSha1: out.graphSha1,
+        symbolsSha1: out.symbolsSha1,
+        embed: out.embed,
+        extraction,
+        linkTargets: renderLinkTargets(out.linkTargets),
+      };
+      replaceOrRewrite(cachePath, () => cacheText(head, files()));
       writeFreshness(out);
     };
 

@@ -406,3 +406,46 @@ describe.skipIf(!existsSync(join(EXTENDED, "kotlin.wasm")))("pulled EXTENDED gra
     expect(parentOfAdd(run(["symbols", "--repo", repo, "--no-index-cache"]))).toBeUndefined();
   });
 });
+
+// V8 holds no string above 512 MB. elasticsearch's cache.json is longer:
+// `index` wrote both artifacts, then died with "Invalid string length", and
+// every later run was a full one again. A lower ceiling stands in for V8's.
+describe("a cache.json longer than a string can be", { timeout: 120_000 }, () => {
+  it("is written, read back and reused", () => {
+    const repo = freshRepo();
+    for (let i = 0; i < 60; i++) {
+      const calls = Array.from({ length: 200 }, (_, j) => `call${i}x${j}();\n`);
+      writeFileSync(join(repo, `calls${i}.ts`), calls.join(""));
+    }
+    const out = join(scratch(), "out");
+    const cold = join(scratch(), "cold");
+    index(repo, cold);
+    const size = (name: string): number => statSync(join(cold, name)).size;
+    const cap = Math.floor(size("cache.json") * 0.9);
+    expect(cap).toBeGreaterThan(Math.max(size("graph.json"), size("symbols.json")) * 1.2);
+    const hook = join(scratch(), "cap.mjs");
+    writeFileSync(
+      hook,
+      `const cap = ${cap};
+const checked = (f) => function (...args) {
+  const text = f.apply(this, args);
+  if (typeof text === "string" && text.length > cap) throw new RangeError("Invalid string length");
+  return text;
+};
+JSON.stringify = checked(JSON.stringify);
+Buffer.prototype.toString = checked(Buffer.prototype.toString);
+`,
+    );
+    const env = { ...ENV, NODE_OPTIONS: `--import=${hook}` };
+    cli(["index", "--repo", repo, "--out", out], env);
+    sameArtifacts(out, cold);
+    expect(cli(["index", "--repo", repo, "--out", out], env).stderr).toContain("(unchanged — artifacts reused)");
+    appendFileSync(join(repo, "calls0.ts"), "more();\n");
+    cli(["index", "--repo", repo, "--out", out], env);
+    index(repo, cold);
+    sameArtifacts(out, cold);
+    expect(JSON.parse(cli(["status", "--repo", repo, "--index", out], env).stdout).artifactsFresh).toBe(true);
+    // One JSON document, for an engine that reads it whole.
+    expect(Object.keys(JSON.parse(read(out, "cache.json")).files)).toContain("calls59.ts");
+  });
+});

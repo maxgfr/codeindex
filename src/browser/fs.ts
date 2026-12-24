@@ -311,9 +311,10 @@ export function readFileSync(path: string, encoding?: BufferEncoding | { encodin
   return buf.toString(typeof encoding === "string" ? encoding : encoding.encoding);
 }
 
-export function writeFileSync(path: string, data: string | Uint8Array): void {
+export function writeFileSync(path: string, data: string | Uint8Array, options?: { flag?: string }): void {
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-  setFileBytes(path, bytes);
+  const before = options?.flag === "a" && hasFileBytes(path) ? readFileSync(path) : undefined;
+  setFileBytes(path, before ? Buffer.concat([before, bytes]) : bytes);
 }
 
 export function chmodSync(path: string, mode: number): void {
