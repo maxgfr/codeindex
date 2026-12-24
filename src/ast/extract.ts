@@ -480,15 +480,15 @@ export function extractAst(
   if (!key || !grammarReady(key)) return undefined;
   const spec = SPECS[key];
   if (!spec) return undefined;
-  const parser = parserFor(key);
-  if (!parser) return undefined;
   // A `.h` read as C++ is still a "c" file (see grammarKeyFor), and its symbols
   // carry the language every other `.h` symbol carries.
   const lang = SPECS[grammarKeyForExt(ext) ?? key]?.lang ?? spec.lang;
 
   let tree: { rootNode: TSNode; delete(): void } | null = null;
   try {
-    tree = parser.parse(content) as unknown as { rootNode: TSNode; delete(): void };
+    // Selecting the grammar runs in the wasm module too, and throws there once
+    // an earlier file has trapped it.
+    tree = parserFor(key)?.parse(content) as unknown as { rootNode: TSNode; delete(): void } | null;
     if (!tree) return undefined;
     const maxSymbols = opts.maxSymbols ?? MAX_SYMBOLS;
     const symbols: CodeSymbol[] = [];

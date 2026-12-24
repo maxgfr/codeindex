@@ -23,6 +23,27 @@ const { scanRepo } = await import("../src/scan.js");
 const { parseCacheEntries } = await import("../src/cache.js");
 const { EXTRACTOR_VERSION, SCHEMA_VERSION } = await import("../src/types.js");
 
+describe("a wasm module an earlier file has trapped", () => {
+  it("leaves every later file to the regex tier, flagged, and the scan goes on", async () => {
+    const { ensureGrammars, parserFor } = await import("../src/ast/loader.js");
+    await ensureGrammars(["typescript"]);
+    const root = mkdtempSync(join(tmpdir(), "ci-extract-failure-"));
+    writeFileSync(join(root, "a.ts"), "export function area(): number { return 1; }\n");
+    const parser = parserFor("typescript")!;
+    const trapped = vi.spyOn(parser, "setLanguage").mockImplementation(() => {
+      throw new Error("null function or function signature mismatch");
+    });
+    try {
+      const [file] = scanRepo(root).files;
+      expect(file).toMatchObject({ astFallback: true });
+      expect(file!.symbols.map((s) => s.name)).toEqual(["area"]);
+    } finally {
+      trapped.mockRestore();
+    }
+    expect(scanRepo(root).files[0]!.astFallback).toBeUndefined();
+  });
+});
+
 describe("a regex extractor that throws", () => {
   it("is recorded on the file, which keeps its other fields; a clean file is not flagged", () => {
     const root = mkdtempSync(join(tmpdir(), "ci-extract-failure-"));
