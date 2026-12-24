@@ -133,6 +133,7 @@ function resolveAll(scan: RepoScan, importPairs: Set<string>, ctx?: ResolveConte
         const imported = scope.reached(group, f, name);
         const local = group.byFile.get(f.rel);
         if (local) imported.push(local);
+        if (!imported.length && scope.importedFromPackage(f, name)) continue;
         target = pickCandidate(f.rel, imported.length ? imported : group.list, scope.namespaceOf);
       }
       if (!target) continue;

@@ -108,6 +108,12 @@ const INLINE_SUPER = "super\u0000inline\u0000";
 // How far `super.f()` climbs the bases a file declares looking for `f`.
 const MAX_BASE_HOPS = 8;
 
+// The families whose imports name what they bring in, one path per name.
+const NAMED_IMPORTS = new Set(["rust", "java", "kotlin", "scala", "python", "php"]);
+const JVM = new Set(["java", "kotlin", "scala"]);
+// The crates every Rust file has, unless the repo is theirs.
+const RUST_STD = new Set(["std", "core", "alloc"]);
+
 // The Rust prelude's variant names: a bare call to one is std's unless the
 // file imports a local enum's variant by name.
 const PRELUDE_VARIANTS = new Set(["Ok", "Err", "Some", "None"]);
@@ -256,6 +262,8 @@ export interface BindScope {
   reached<T extends CodeSymbolLike>(group: DefGroup<T> | undefined, f: FileRecord, name: string): T[];
   /** The defs of `group` declared in `files`, or re-exported by them. */
   within<T extends CodeSymbolLike>(group: DefGroup<T> | undefined, files: readonly string[], name: string): T[];
+  /** Whether the JS/TS file `f` imports `name` and no import of it can be of this repo. */
+  importedFromPackage(f: FileRecord, name: string): boolean;
   /** What `f`'s imports make its names mean. */
   aliases(f: FileRecord): FileAliases;
   /**
@@ -574,9 +582,81 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
     return { name: alias.name, files: alias.files === null ? [] : alias.files.length ? alias.files : undefined };
   };
 
+  // The names `f` imports from outside the repo under their own name (`use
+  // std::fs::File;`, `import org.x.Base;`, `from pathlib import Path`): what the
+  // file then calls `File` is that one, whatever type of the repo has the name.
+  // Told only where the answer is certain, since resolution also says "external"
+  // of an in-repo path it cannot place: each family has its own doubt, and one
+  // import of the name from inside the repo is enough to keep quiet.
+  let repoNames: { packages: Set<string>; segments: Set<string>; modules: Set<string>; php: Set<string> } | undefined;
+  const namesOfRepo = (): NonNullable<typeof repoNames> => {
+    if (repoNames) return repoNames;
+    repoNames = { packages: new Set(), segments: new Set(), modules: new Set(), php: new Set() };
+    for (const file of scan.files) {
+      const family = familyOf(file.lang);
+      if (JVM.has(family) && file.pkg !== undefined) {
+        repoNames.packages.add(file.pkg);
+        for (const seg of file.pkg.split(".").slice(1)) repoNames.segments.add(seg);
+      } else if (family === "python") {
+        for (const seg of file.rel.replace(/\.\w+$/, "").split("/")) repoNames.modules.add(seg);
+      } else if (family === "php") repoNames.php.add(file.rel.split("/").slice(-2).join("/").toLowerCase());
+    }
+    return repoNames;
+  };
+  const isOutside = (f: FileRecord, spec: string, own: ReadonlySet<string>): boolean => {
+    if (resolveImport(f.rel, f.ext, spec, ctx!).kind !== "external") return false;
+    switch (familyOf(f.lang)) {
+      case "rust": {
+        // `use kind::A;` may start at a module or an enum of this file.
+        const head = spec.split("::")[0]!.trim();
+        return RUST_STD.has(head) || (ctx!.rustCrates.length > 0 && !["crate", "super", "self"].includes(head) && !own.has(head));
+      }
+      case "java":
+      case "kotlin":
+      case "scala": {
+        // A type of an in-repo package that no file declares may be generated;
+        // Scala also names a package from the one the file is in.
+        const segs = spec.split(".");
+        const { packages, segments } = namesOfRepo();
+        return !segments.has(segs[0]!) && !segs.some((_, i) => i > 0 && packages.has(segs.slice(0, i).join(".")));
+      }
+      case "python":
+        // A script's sibling (`import helper`) is found from the script's folder.
+        return !spec.startsWith(".") && !namesOfRepo().modules.has(spec.split(".")[0]!);
+      case "php": {
+        // Classes loaded by something else than composer's PSR-4 map.
+        const segs = spec.split("\\");
+        return segs.length > 1 && ctx!.phpPsr4.some((p) => p.prefix) && !namesOfRepo().php.has(`${segs.slice(-2).join("/")}.php`.toLowerCase());
+      }
+      default:
+        return false;
+    }
+  };
+  const outsideNames = (f: FileRecord): string[] => {
+    const family = familyOf(f.lang);
+    const sep = family === "rust" ? "::" : family === "php" ? "\\" : ".";
+    const specs = new Map<string, string[]>(); // name → what it is imported from
+    const declared = new Set(f.symbols.filter((s) => !REFERENCE_KINDS.has(s.kind)).map((s) => s.name));
+    const own = new Set(declared);
+    for (const r of f.refs) {
+      if (r.kind !== "import" || (family === "python" && !r.soft && r.spec.includes("."))) continue;
+      if (r.spec.startsWith("mod ")) own.add(r.spec.slice(4));
+      const at = r.spec.lastIndexOf(sep);
+      const name = r.spec.slice(at === -1 ? 0 : at + sep.length).trim();
+      if (!/^\w+$/.test(name)) continue;
+      // Python: `from m import x` is asked of `m`, x being no module.
+      const from = family === "python" && r.soft ? r.spec.slice(0, Math.max(at, 0)) || "." : r.spec;
+      specs.set(name, [...(specs.get(name) ?? []), from]);
+    }
+    if (family === "rust") for (const name of specs.keys()) own.add(name);
+    const renamed = new Set((f.importAliases ?? []).map((a) => a.name));
+    return [...specs].filter(([name, from]) => !renamed.has(name) && !declared.has(name) && from.every((spec) => isOutside(f, spec, own))).map(([name]) => name);
+  };
+
   const aliases = (f: FileRecord): FileAliases => {
     const goFile = f.lang === "go";
-    if (!f.importAliases?.length && !(goFile && f.refs.length)) return NO_ALIASES;
+    const plain = NAMED_IMPORTS.has(familyOf(f.lang)) && f.refs.length > 0;
+    if (!f.importAliases?.length && !(goFile && f.refs.length) && !plain) return NO_ALIASES;
     const files = aliasFiles();
     let a = files.get(f.rel);
     if (a) return a;
@@ -639,11 +719,31 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
         a.names.set(al.local, { name, files: t ? [t] : null, ...(t ? {} : { external: external(al.from) }) });
       }
     }
+    if (plain) {
+      for (const name of outsideNames(f)) if (!a.names.has(name) && !a.modules.has(name)) a.names.set(name, { name, files: null, external: true });
+    }
     files.set(f.rel, a);
     return a;
   };
 
-  return { namespaceOf: (rel) => fileOf(rel)?.pkg, targets: (rel) => targetsOf.get(rel), reached, within, aliases, csharpType, csharpBase };
+  // A JS/TS record says which names a file imports, not from which module. When
+  // every module it cannot reach is a package of outside, a name none of the
+  // others declares is one of theirs.
+  const jsOutside = new Map<string, boolean>();
+  const importedFromPackage = (f: FileRecord, name: string): boolean => {
+    if (familyOf(f.lang) !== "js" || !f.importedNames?.includes(name)) return false;
+    let outside = jsOutside.get(f.rel);
+    if (outside === undefined) {
+      ctx ??= resolveContextFor(scan);
+      const unplaced = f.refs.filter((r) => r.kind === "import" && resolveImport(f.rel, f.ext, r.spec, ctx!).kind !== "resolved");
+      const packages = ctx.workspacePackages;
+      outside = unplaced.length > 0 && unplaced.every((r) => /^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/.test(r.spec) && !r.spec.startsWith(".") && !packages.some((p) => r.spec === p.name || r.spec.startsWith(`${p.name}/`)));
+      jsOutside.set(f.rel, outside);
+    }
+    return outside;
+  };
+
+  return { importedFromPackage, namespaceOf: (rel) => fileOf(rel)?.pkg, targets: (rel) => targetsOf.get(rel), reached, within, aliases, csharpType, csharpBase };
 }
 
 // One name's definitions, three ways. `any` keeps the first per (name, file)
@@ -1267,6 +1367,7 @@ export function createCallBinder(scan: RepoScan, pairs: Set<string>, opts: CallB
       if (family === "go" && goReceiverVar(e) === receiver) return self(e!.parent);
       const d = e?.signature ? declaredType(e.signature, receiver) : undefined;
       if (d?.qualifier !== undefined && !recall && aliases.modules.get(d.qualifier) === null) return OUTSIDE;
+      if (d !== undefined && d.qualifier === undefined && !recall && aliases.names.get(d.type)?.external === true) return OUTSIDE;
       if (d !== undefined && ownTypes.has(d.type)) return self(d.type);
       // A variable named after a type this file declares: `engine := New()`.
       const named = d === undefined ? typeNamedLike(receiver) : undefined;

@@ -4,6 +4,7 @@ import type { RepoScan } from "./scan.js";
 import type { ModuleInfo } from "./modules.js";
 import { resolveDocLink, resolveImport, type ResolveContext } from "./resolve.js";
 import { familyOf, importTargets, resolveCallEdges } from "./calls.js";
+import { createBindScope } from "./bind.js";
 import { resolveRelationEdges } from "./relations.js";
 import { docMentionsFor, publishImportPairs, uniqueDefsFor } from "./derived.js";
 import { byStr } from "./sort.js";
@@ -168,6 +169,7 @@ export function buildGraph(
       return false;
     };
     const langOf = new Map(scan.files.map((f) => [f.rel, f.lang]));
+    const scope = createBindScope(scan, importPairs, ctx);
     for (const f of scan.files) {
       if (f.kind !== "code" || !f.idents?.length) continue;
       // A name the file binds by a named import is that import's: the import
@@ -181,7 +183,7 @@ export function buildGraph(
       const perTarget = new Map<string, number>();
       for (const id of f.idents) {
         const target = unique.get(id);
-        if (!target || target === f.rel || imported.has(id)) continue;
+        if (!target || target === f.rel || imported.has(id) || scope.aliases(f).names.get(id)?.external) continue;
         // A use is a reference in code: across languages (a TS file naming a
         // Python class) the shared name is a coincidence, as it is for calls.
         if (familyOf(langOf.get(target) ?? "") !== family) continue;
