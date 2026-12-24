@@ -96,6 +96,22 @@ describe("new-language import resolution", () => {
     expect(imp(edges, "Program.cs", "Services/Mailer.cs")).toBe(true);
   });
 
+  it("C#: resolves a `using static` to the file declaring the type", () => {
+    const edges = graphOf({
+      "Services/A.cs": "namespace App.Services;\npublic class Other {}\n",
+      "Services/Mailer.cs": "namespace App.Services;\npublic static class Mailer { public static void Send() {} public static class Inner {} }\n",
+      "Plain.cs": "using static App.Services.Mailer;\nclass Plain {}\n",
+      "Root.cs": "global using static global::App.Services.Mailer;\nclass Root {}\n",
+      "Nested.cs": "using static App.Services.Mailer.Inner;\nclass Nested {}\n",
+      "Outside.cs": "using static System.Math;\nusing App.Services.Vendor;\nclass Outside {}\n",
+    });
+    const from = (rel: string) => edges.filter((e) => e.from === rel && e.kind === "import").map((e) => e.to);
+    expect(from("Plain.cs")).toEqual(["Services/Mailer.cs"]);
+    expect(from("Root.cs")).toEqual(["Services/Mailer.cs"]);
+    expect(from("Nested.cs")).toEqual(["Services/Mailer.cs"]);
+    expect(from("Outside.cs")).toEqual([]);
+  });
+
   it("C#: resolves a using written from the global namespace", () => {
     const edges = graphOf({
       "Services/Mailer.cs": "namespace App.Services;\npublic class Mailer { public static void Send() {} }\n",

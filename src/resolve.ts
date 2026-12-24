@@ -121,6 +121,9 @@ export interface ResolveContext {
   // Every dotted prefix of a C# namespace -> the byStr-first file of any
   // namespace at or under it: `using System;` is one lookup, not a scan.
   csharpPrefix?: Map<string, string>;
+  // Full name of a C# type -> the byStr-first file declaring it, for the
+  // `using static A.B.Type;` that names no namespace. Optional like the rest.
+  csharpTypes?: Map<string, string>;
   // Optional for the same reason; absent, those imports resolve as external.
   dartPackages?: Map<string, string>; // pubspec.yaml `name` -> its dir
   luaRoots?: string[]; // dirs a Lua `require("a.b")` resolves against, shortest first
@@ -908,8 +911,15 @@ export function buildResolveContext(scan: RepoScan): ResolveContext {
   // C# namespaces: file's `namespace X.Y` (captured as pkg) → the files declaring
   // it, so `using X.Y;` resolves to in-repo source (Java's model, applied to C#).
   const csharpNamespaces = new Map<string, string[]>();
+  const csharpTypes = new Map<string, string>();
   for (const f of scan.files) {
     if (f.ext !== ".cs" || !f.pkg) continue;
+    for (const s of f.symbols) {
+      if (s.parent || !CSHARP_TYPE_KINDS.has(s.kind)) continue;
+      const name = `${f.pkg}.${s.name}`;
+      const cur = csharpTypes.get(name);
+      if (cur === undefined || byStr(f.rel, cur) < 0) csharpTypes.set(name, f.rel);
+    }
     let arr = csharpNamespaces.get(f.pkg);
     if (!arr) csharpNamespaces.set(f.pkg, (arr = []));
     arr.push(f.rel);
@@ -976,6 +986,7 @@ export function buildResolveContext(scan: RepoScan): ResolveContext {
     rubyLibRoots: [...rubyLibRoots].sort(byLen),
     phpPsr4,
     csharpNamespaces,
+    csharpTypes,
     warnings,
   };
 }
@@ -1606,13 +1617,25 @@ function resolvePhp(fromRel: string, spec: string, ctx: ResolveContext): Resolut
 }
 
 // C#: `using X.Y` → files declaring `namespace X.Y` (exact), else the first file
-// of any namespace nested under it. Unmatched namespaces are system/third-party.
+// of any namespace nested under it. `using static X.Y.Type` (or a type nested in
+// it) → the file declaring that type. Anything else is system/third-party, also
+// under a namespace of the repo: `Microsoft.Extensions.Logging` is not in one
+// that declares `Microsoft.Extensions`.
 function resolveCsharp(spec: string, ctx: ResolveContext): Resolution {
   const exact = ctx.csharpNamespaces.get(spec);
   if (exact?.length) return { kind: "resolved", target: exact[0]! };
   const best = (ctx.csharpPrefix ??= buildCsharpPrefix(ctx.csharpNamespaces)).get(spec);
-  return best ? { kind: "resolved", target: best } : { kind: "external" };
+  if (best) return { kind: "resolved", target: best };
+  if (ctx.csharpTypes && spec.length <= MAX_CSHARP_NAME) {
+    for (let name = spec; name.includes("."); name = name.slice(0, name.lastIndexOf("."))) {
+      const file = ctx.csharpTypes.get(name);
+      if (file !== undefined) return { kind: "resolved", target: file };
+    }
+  }
+  return { kind: "external" };
 }
+
+const CSHARP_TYPE_KINDS = new Set(["class", "struct", "interface", "enum", "record"]);
 
 // The longest full name the C# compiler takes (its metadata's limit). A longer
 // one is no program's, and only makes what reads it segment by segment slow.
