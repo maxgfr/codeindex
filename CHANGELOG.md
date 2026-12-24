@@ -2,6 +2,37 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.32.11](https://github.com/maxgfr/codeindex/compare/v2.32.10...v2.32.11) (2026-12-24)
+
+### Bug Fixes
+
+* **ast:** keep indexing after a file has trapped the wasm module ([6b23981](https://github.com/maxgfr/codeindex/commit/6b2398173909671908de51228f972cfca8efd62f))
+* **bind:** bind a JS/TS named import to the module it names ([5035df8](https://github.com/maxgfr/codeindex/commit/5035df8aa5f8e6efeecd13488ea5a7905eff18db))
+* **bind:** bind no name imported from outside the repository to a homonym ([737a826](https://github.com/maxgfr/codeindex/commit/737a826c688b2b9a0e219c02b6a02f3353a2f03c))
+* **bind:** call a function nested in another only from inside it ([6fa4c15](https://github.com/maxgfr/codeindex/commit/6fa4c15a95f61725197fb589c7b38950122be431))
+* **bind:** know Python's standard library from a module of the same name ([8c6b5a2](https://github.com/maxgfr/codeindex/commit/8c6b5a28a70c4e564dd48ab7740d600aa0c8094b))
+* **c:** read a prototype followed by a long comment in linear time ([6b66d22](https://github.com/maxgfr/codeindex/commit/6b66d22d7dfc47af127f5f2dd0c9375cc0b9620e))
+* **delta:** name every importer of a removed Python module ([d75de1f](https://github.com/maxgfr/codeindex/commit/d75de1f3daaea142ac63458c6d8168b09c4cc6e2))
+* **delta:** report no declaration a pure deletion only touches ([655e35e](https://github.com/maxgfr/codeindex/commit/655e35e4bc2f72b0b637c3f91eb4e0a5b6f15188))
+* **imports:** find a file module declared inside an inline Rust module ([fc0ac2d](https://github.com/maxgfr/codeindex/commit/fc0ac2d170c09a35b43be672239ab545da9ceb00))
+* **imports:** read `super` in an inline Rust module from that module ([610640b](https://github.com/maxgfr/codeindex/commit/610640b0246eb159e58273ef39dab34cf5c4f865))
+* **imports:** read no import out of a comment or a heredoc in ten languages ([2ccdc1b](https://github.com/maxgfr/codeindex/commit/2ccdc1b4e475e836e22a909c10f97d5398b46e75))
+* **imports:** read the package of a Java or C# file in linear time ([e3a19b9](https://github.com/maxgfr/codeindex/commit/e3a19b92e5f03217fb66d9c0e10ad204e03b910f))
+* **index:** write and read a cache.json longer than a string can be ([4044eb8](https://github.com/maxgfr/codeindex/commit/4044eb8a12c0bf7347cd7dd5adc3fcee33520500))
+* **python:** let a later `__all__ = […]` replace the earlier one ([5c966b5](https://github.com/maxgfr/codeindex/commit/5c966b5329fb2fe9015afa0b6452eda7f4e20049))
+* **resolve:** match package.json wildcards in the order Node does ([0308405](https://github.com/maxgfr/codeindex/commit/030840520f5ca6efde5235489a3d3b500d5041c0))
+* **resolve:** read a shared tsconfig base once ([66fc3f6](https://github.com/maxgfr/codeindex/commit/66fc3f66fd192ebed8be3ea32bf28f7cea19f823))
+* **resolve:** survive a package.json or tsconfig.json that holds null ([2e709b2](https://github.com/maxgfr/codeindex/commit/2e709b2e9ac72caf2cfcaf542079e3a9da6c0e85))
+* **search:** judge a qualified name by the files that hold all its parts ([c324f49](https://github.com/maxgfr/codeindex/commit/c324f490a451756d0bcfc93d0a3dd4ac0e1238ce))
+* **symbolgraph:** keep two nested members of one name apart ([4558eb7](https://github.com/maxgfr/codeindex/commit/4558eb7bf1e9cf9976c0591f8c525853890a869d))
+
+### Performance Improvements
+
+* **cli:** read or build only the artifact a command uses ([6bf06d0](https://github.com/maxgfr/codeindex/commit/6bf06d095d57d2c025b375990be44509bcb4ed33))
+* **resolve:** look once for a Python import that no root holds ([018b305](https://github.com/maxgfr/codeindex/commit/018b305b5f9b3f1db21ee2491c5db485c6a0d220))
+* **resolve:** remember where a Go import path leads ([3c4f8ad](https://github.com/maxgfr/codeindex/commit/3c4f8ad65b1dc43a48379067e37c20a08d317967))
+* **scan:** keep no source text alive behind a record's strings ([0e1bc4e](https://github.com/maxgfr/codeindex/commit/0e1bc4ea9721715478f71f08af9646264813dcd3))
+
 ## [2.32.10](https://github.com/maxgfr/codeindex/compare/v2.32.9...v2.32.10) (2026-12-24)
 
 ### Bug Fixes
