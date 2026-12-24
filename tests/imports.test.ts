@@ -417,6 +417,26 @@ describe("Rust `use` inside an inline module", () => {
     ]);
   });
 
+  it("looks for a file module declared inside it in that module's directory", () => {
+    const root = repo({
+      "Cargo.toml": '[package]\nname = "k"\nedition = "2021"\n',
+      "src/lib.rs": "mod net;\npub mod outer {\n    pub mod child;\n    mod deep {\n        mod leaf;\n    }\n}\nmod last;\n",
+      "src/child.rs": "// Not a module of this crate.\n",
+      "src/outer/child.rs": "pub fn c() {}\n",
+      "src/outer/deep/leaf.rs": "",
+      "src/last.rs": "",
+      "src/net.rs": "mod tcp {\n    mod split;\n}\n",
+      "src/net/tcp/split.rs": "",
+    });
+    expect(importEdges(root)).toEqual([
+      "src/lib.rs -> src/last.rs",
+      "src/lib.rs -> src/net.rs",
+      "src/lib.rs -> src/outer/child.rs",
+      "src/lib.rs -> src/outer/deep/leaf.rs",
+      "src/net.rs -> src/net/tcp/split.rs",
+    ]);
+  });
+
   it("links no test block of a file to the file's parent module", () => {
     const root = repo({
       "Cargo.toml": '[package]\nname = "k"\nedition = "2021"\n',

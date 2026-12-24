@@ -154,7 +154,8 @@ export const SCHEMA_VERSION = 5;
 // v33: C#'s `using global::A.B;` is an import of A.B.
 // v34: a Rust `use super::x` inside an inline module is read from that module:
 // it named the file's parent, and is the file's own `x`. Imports quoted in the
-// comments and heredocs of ten more languages are no longer read.
+// comments and heredocs of ten more languages are no longer read. `mod child;`
+// inside `mod outer { … }` is `mod outer::child`.
 export const EXTRACTOR_VERSION = 34;
 
 // The receiver of a call made ON something that has no simple name: a literal,

@@ -1351,10 +1351,12 @@ function resolveRust(fromRel: string, spec: string, ctx: ResolveContext): Resolu
   const childDir = isRootish ? fromDir : posix.join(fromDir, stem);
 
   if (spec.startsWith("mod ")) {
-    const name = spec.slice(4);
+    // `outer::name` is declared inside this file's inline `mod outer { … }`.
+    const path = spec.slice(4).split("::");
+    const name = path.pop()!;
     // A declared `mod` MUST exist as a file — safe to call dangling. Probe the
     // edition-correct dir first, then the sibling dir (lenient on mixed layouts).
-    const hit = probeMod(childDir, name) ?? (isRootish ? undefined : probeMod(fromDir, name));
+    const hit = probeMod(posix.join(childDir, ...path), name) ?? (isRootish ? undefined : probeMod(posix.join(fromDir, ...path), name));
     return hit ? { kind: "resolved", target: hit } : { kind: "dangling", reason: "missing-module" };
   }
   if (spec.startsWith("mod-path ")) {

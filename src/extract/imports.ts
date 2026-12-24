@@ -659,28 +659,28 @@ function relSpec(path: string): string {
   return /^\.\.?\//.test(path) ? path : "./" + path;
 }
 
-// How many inline `mod name { … }` blocks of a Rust file hold an offset, asked
-// in ascending order.
-function rustInlineDepth(content: string): (at: number) => number {
-  const head = /\bmod\s+[A-Za-z_]\w*\s*\{/g;
-  if (!head.test(content)) return () => 0;
+// The names of the inline `mod name { … }` blocks of a Rust file that hold an
+// offset, outermost first, asked in ascending order.
+function rustInlineModules(content: string): (at: number) => readonly string[] {
+  const head = /\bmod\s+([A-Za-z_]\w*)\s*\{/g;
+  if (!head.test(content)) return () => [];
   const code = maskBraced(content, { nested: true, squote: "char", multiline: true, raw: "r" });
-  const opens = new Set<number>(); // the `{` of every inline module
+  const opens = new Map<number, string>(); // the `{` of every inline module → its name
   head.lastIndex = 0;
-  while (head.exec(code)) opens.add(head.lastIndex - 1);
+  for (let m = head.exec(code); m; m = head.exec(code)) opens.set(head.lastIndex - 1, m[1]!);
   const stack: boolean[] = []; // the open braces: an inline module's, or another
-  let depth = 0;
+  const names: string[] = [];
   let i = 0;
   return (at) => {
     for (; i < at; i++) {
       const c = code.charCodeAt(i);
       if (c === LBRACE) {
-        const mod = opens.has(i);
-        stack.push(mod);
-        if (mod) depth++;
-      } else if (c === RBRACE && stack.pop()) depth--;
+        const mod = opens.get(i);
+        stack.push(mod !== undefined);
+        if (mod !== undefined) names.push(mod);
+      } else if (c === RBRACE && stack.pop()) names.pop();
     }
-    return depth;
+    return names;
   };
 }
 
@@ -806,18 +806,22 @@ export function extractImports(ext: string, content: string): RawRef[] {
       pathed.add(m.index + m[0].length);
     }
     // `mod foo;` declares a child module that MUST exist as a file (an inline
-    // `mod foo { … }` body has no `;` and is skipped).
+    // `mod foo { … }` body has no `;` and is skipped). Inside inline modules it
+    // is `mod outer::foo`: its file is in the directory they name.
     // Every `^…` below takes its indentation from one line ([^\S\r\n], i.e.
     // \s minus newlines): `^\s*` under /gm let each line start of a blank run
     // rescan the rest of it, 22 s for 100k blank lines ahead of a non-match.
     const modRe = /^[^\S\r\n]*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;/gm;
-    for (const m of matchesInCode(modRe, content, "rust")) if (!pathed.has(m.index + m[0].length)) hard(`mod ${m[1]}`);
+    const holders = rustInlineModules(content);
+    for (const m of matchesInCode(modRe, content, "rust")) {
+      if (!pathed.has(m.index + m[0].length)) hard(`mod ${[...holders(m.index), m[1]].join("::")}`);
+    }
     // `use` paths, brace groups expanded. External crates (std, serde, …) are
     // filtered at resolve time, where the in-repo crate list lives.
     const useRe = /^[^\S\r\n]*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);/gm;
-    let inline: ((at: number) => number) | undefined;
+    let inline: ((at: number) => readonly string[]) | undefined;
     for (const m of matchesInCode(useRe, content, "rust")) {
-      const depth = m[1]!.includes("super") ? (inline ??= rustInlineDepth(content))(m.index) : 0;
+      const depth = m[1]!.includes("super") ? (inline ??= rustInlineModules(content))(m.index).length : 0;
       for (const p of expandUseGroups(m[1]!.trim())) hard(depth ? fromFileModule(p, depth) : p);
     }
   } else if (ext === ".java") {

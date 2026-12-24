@@ -640,7 +640,10 @@ export function createBindScope(scan: RepoScan, pairs: Set<string>, ctxIn?: Reso
     const own = new Set(declared);
     for (const r of f.refs) {
       if (r.kind !== "import" || (family === "python" && !r.soft && r.spec.includes("."))) continue;
-      if (r.spec.startsWith("mod ")) own.add(r.spec.slice(4));
+      if (r.spec.startsWith("mod ")) {
+        own.add(r.spec.slice(4).split("::").pop()!);
+        continue;
+      }
       const at = r.spec.lastIndexOf(sep);
       const name = r.spec.slice(at === -1 ? 0 : at + sep.length).trim();
       if (!/^\w+$/.test(name)) continue;
