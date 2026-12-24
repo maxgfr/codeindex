@@ -21,7 +21,7 @@ var init_types = __esm({
     "use strict";
     ENGINE_VERSION = "2.32.8";
     SCHEMA_VERSION = 5;
-    EXTRACTOR_VERSION = 31;
+    EXTRACTOR_VERSION = 32;
     UNNAMED_RECEIVER = "?";
   }
 });
@@ -2688,7 +2688,8 @@ function extractImports(ext, content) {
     }
     PHP_INCLUDE.lastIndex = Math.max(0, content.indexOf("<?"));
     while (m = PHP_INCLUDE.exec(content)) {
-      const { here, up, levels, path } = m.groups;
+      const { here, up, levels, open } = m.groups;
+      const path = m.groups.path?.replace(/\\([^])/g, (escape, c2) => c2 === open ? c2 : escape);
       if (path === void 0) continue;
       if (here) hard(relSpec(path.replace(/^\/+/, "")));
       else if (up) hard("../".repeat(Number(levels ?? 1)) + path.replace(/^\/+/, ""));
@@ -2865,7 +2866,7 @@ var init_imports = __esm({
         /(?:\/\/|#(?!\[))[^\r\n?]*(?:\?(?!>)[^\r\n?]*)*/,
         /<<<[ \t]*(?<quote>['"]?)(?<tag>\w+)\k<quote>(?=\r?\n)[^]*?(?:\n[ \t]*\k<tag>\b|$)/,
         /\?>[^]*?(?:<\?(?!xml)|$)/,
-        /(?<!(?:[\w$\\]|->\s*|::\s*|\bfunction\s+))(?:require|include)(?:_once)?\s*(?:\(\s*)?(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?['"](?<path>[^'"\r\n]+)['"]/
+        /(?<!(?:[\w$\\]|->\s*|::\s*|\bfunction\s+))(?:require|include)(?:_once)?\s*(?:\(\s*)?(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?(?<open>['"])(?<path>(?:\\[^\r\n]|(?!\k<open>)[^\\\r\n])+)\k<open>/
       ].map((r) => r.source).join("|"),
       "gi"
     );
